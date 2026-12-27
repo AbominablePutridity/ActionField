@@ -210,14 +210,16 @@ local function start_match(self, map_key)
   spawn(self, "#crosshair_factory", vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 50))
   spawn(self, "#base_factory", vmath.vector3(map_data.bases.blue.x, map_data.bases.blue.y, -40), nil, { team = hash("blue") })
   spawn(self, "#base_factory", vmath.vector3(map_data.bases.red.x, map_data.bases.red.y, -40), nil, { team = hash("red") })
-  -- central neutral capture point (on a walkable tile near the map centre)
-  local cp = world.nearest_floor_point(map_data.WIDTH / 2, map_data.HEIGHT / 2)
-  spawn(self, "#base_factory", vmath.vector3(cp.x, cp.y, -40), nil, { team = hash("neutral") })
-  -- keep the capture zone clear of walls (both visually and in the collision grid)
+  -- no central capture point: teams fight over each other's bases only
+  self.central_cp = nil
+  world.central_cp = nil
+
+  -- keep the centre of the map clear of walls so bots can pass through
+  local cx, cy = map_data.WIDTH / 2, map_data.HEIGHT / 2
   local cr = map_data.CAPTURE_RADIUS + map_data.TILE
   local kept = {}
   for _, w in ipairs(map_data.walls) do
-    local dx, dy = w.pos.x - cp.x, w.pos.y - cp.y
+    local dx, dy = w.pos.x - cx, w.pos.y - cy
     if dx * dx + dy * dy <= cr * cr then
       local col, row = map_data.cell_of(w.pos.x, w.pos.y)
       if map_data.wall_cells[row] then map_data.wall_cells[row][col] = nil end
@@ -228,17 +230,10 @@ local function start_match(self, map_key)
     end
   end
   map_data.walls = kept
-  self.central_cp = cp
-  world.central_cp = cp
 
-  -- walls, crates and car wrecks of the map grid (skip any inside the central
-  -- capture zone so the base stays reachable)
-  local cr = map_data.CAPTURE_RADIUS + map_data.TILE
+  -- walls, crates and car wrecks of the map grid
   for _, w in ipairs(map_data.walls) do
-    local dx, dy = w.pos.x - cp.x, w.pos.y - cp.y
-    if dx * dx + dy * dy > cr * cr then
-      spawn(self, "#wall_factory", vmath.vector3(w.pos.x, w.pos.y, 4), nil, { variant = hash(w.variant) })
-    end
+    spawn(self, "#wall_factory", vmath.vector3(w.pos.x, w.pos.y, 4), nil, { variant = hash(w.variant) })
   end
 
   -- pickups from the map grid

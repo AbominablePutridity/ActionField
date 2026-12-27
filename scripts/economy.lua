@@ -10,14 +10,14 @@ local M = {}
 M.prices = {
   knife = 0,
   pistol = 0,
-  dual = 300,
-  rifle = 1800,
-  smg = 1000,
-  shotgun = 800,
-  sniper = 3200,
-  revolver = 400,
-  machinegun = 4000,
-  grenade = 200,
+  dual = 150,
+  rifle = 900,
+  smg = 500,
+  shotgun = 400,
+  sniper = 1600,
+  revolver = 200,
+  machinegun = 2000,
+  grenade = 100,
 }
 
 -- True for weapons carried in the secondary (pistol) slot.
@@ -48,6 +48,12 @@ end
 
 function M.add_money(name, amount)
   M.set_money(name, M.get_money(name) + (amount or 0))
+end
+
+-- Small cash grant handed out at the start of every round so that later
+-- rounds become weapon rounds instead of staying pistol rounds.
+function M.round_bonus(round)
+  return 800 + 100 * math.max(0, (round or 1) - 1)
 end
 
 -- Returns a list of weapon names that can be bought as primaries.
@@ -109,6 +115,12 @@ function M.buy(inv, name, money_name)
   local price = M.price(name)
   if price > money then
     return false, "not enough money"
+  end
+  -- first pistol round: automatic weapons cannot be bought
+  local round = (world and world.match and world.match.round) or 1
+  local wdef = weapon_data.weapons[name]
+  if round == 1 and wdef and wdef.auto and name ~= "grenade" then
+    return false, "pistol round: auto locked"
   end
   if name == "grenade" then
     if inv.owned and inv.owned.grenade then

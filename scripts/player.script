@@ -239,6 +239,8 @@ function init(self)
   self.charging = false
   world.stats["Player"] = world.stats["Player"] or { team = "blue", kills = 0, deaths = 0, money = 100 }
   if world.stats["Player"].money == nil then world.stats["Player"].money = 100 end
+  local round = (world.match and world.match.round) or 1
+  economy.add_money("Player", economy.round_bonus(round))
   if world.player_inventory then
     self.inv = world.player_inventory
     self.inv.reloading = false

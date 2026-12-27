@@ -46,6 +46,7 @@ function M.clear_dynamic()
   M.units = {}
   M.items = {}
   M.bases = {}
+  M.central_cp = nil
   M.bullets = {}
   M.kill_feed = {}
   M.round_stats = {}

@@ -23,6 +23,9 @@ end
 
 local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
 
+-- Bullets must not travel farther than a bot can see: cap the flight distance.
+local MAX_BULLET_RANGE = 840
+
 local function spawn_fx(pos, angle, anim, scale)
   factory.create("#fx_factory", vmath.vector3(pos.x, pos.y, 3),
     vmath.quat_rotation_z(angle), { anim = anim, scale = scale or 1.0 })
@@ -35,6 +38,7 @@ function init(self)
   self.angle = 2 * math.atan2(rot.z, rot.w)
   self.dir = vmath.vector3(math.cos(self.angle), math.sin(self.angle), 0)
   self.life = 0
+  self.traveled = 0
   self.is_grenade = (self.kind == hash("grenade"))
   self.key = go.get_id()
   if self.is_grenade then
@@ -111,6 +115,14 @@ function update(self, dt)
     return
   end
   local max_dist = self.speed * dt
+  -- cap flight distance to the bots' view range
+  local remaining = MAX_BULLET_RANGE - (self.traveled or 0)
+  if remaining <= 2 then
+    unregister(self)
+    go.delete()
+    return
+  end
+  if max_dist > remaining then max_dist = remaining end
   local from = vmath.vector3(pos.x + self.dir.x * 2, pos.y + self.dir.y * 2, 0.5)
   local to = vmath.vector3(from.x + self.dir.x * (max_dist - 2), from.y + self.dir.y * (max_dist - 2), 0.5)
 
@@ -155,6 +167,7 @@ function update(self, dt)
     return
   end
 
+  self.traveled = (self.traveled or 0) + max_dist
   go.set_position(vmath.vector3(to.x, to.y, 0.5))
 end
 

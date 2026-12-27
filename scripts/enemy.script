@@ -247,9 +247,10 @@ function init(self)
   world.unit_names[self.unit_id] = self.name
   world.stats[self.name] = world.stats[self.name] or { team = self.team_name, kills = 0, deaths = 0, money = 0 }
   world.round_stats[self.name] = world.round_stats[self.name] or { kills = 0, deaths = 0 }
-  -- economy: bots buy weapons per round, keyed by their own name
+    -- economy: bots buy weapons per round, keyed by their own name
   local round = (world.match and world.match.round) or 1
-  local primary, has_grenade = economy.bot_buy(self.name, round)
+  economy.add_money(self.name, economy.round_bonus(round))
+  local primary, has_grenade = economy.bot_buy(self.name, round)
   if primary then
     self.cfg.weapon = primary
   else
@@ -466,24 +467,7 @@ function update(self, dt)
     local enemy_team = (self.team_name == "red") and "blue" or "red"
     local base = world.bases[enemy_team]
     local goal = nil
-    -- aggressive response: if the enemy team is capturing the central base,
-    -- push toward the centre to stop the capture (and chase capturers)
-    local center_state = (world.base_state and world.base_state.neutral) or {}
-    local center_threat = (center_state.team ~= nil and center_state.team == enemy_team)
-      or (center_state.team == nil and center_state.progress and center_state.progress > 0 and center_state.team ~= self.team_name)
-    -- simpler: threat when capture_team is the enemy team
-    center_threat = (center_state.team == enemy_team)
-    if center_threat and world.central_cp then
-      goal = world.central_cp
-      self.investigate = nil
-      self.investigate_until = 0
-      self.roam = nil
-      self.roam_until = 0
-      self.path = nil
-      self.path_goal = nil
-      reset_combat_path(self)
-      speed = cfg.speed * 1.15
-    elseif self.investigate and now < self.investigate_until then
+    if self.investigate and now < self.investigate_until then
       goal = self.investigate
     elseif world.count_alive(enemy_team) == 0 and base then
       goal = base
@@ -503,6 +487,15 @@ function update(self, dt)
           end
         end
         local enemy_base = world.bases[enemy_team]
+        -- when no cover wall is left ahead, head straight for the enemy base
+        if not w and enemy_base then
+          self.roam = vmath.vector3(enemy_base.x, enemy_base.y, 0)
+          self.cover = nil
+          self.cover_threat = nil
+          self.peek_point = nil
+          self.cover_peeks = 0
+          reset_combat_path(self)
+        end
         if w and enemy_base then
           local off = 32 + cfg.radius + 6
           local sides = { {1,0}, {-1,0}, {0,1}, {0,-1} }
@@ -537,16 +530,19 @@ function update(self, dt)
             self.saw_enemy_this_peek = false
             reset_combat_path(self)
           else
-            self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
-          self.cover = nil
-          self.cover_threat = nil
-          self.peek_point = nil
+            if enemy_base then
+              self.roam = vmath.vector3(enemy_base.x, enemy_base.y, 0)
+            else
+              self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
+            end
             self.cover = nil
             self.cover_threat = nil
             self.peek_point = nil
           end
         else
-          self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
+          if not enemy_base then
+            self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
+          end
           self.cover = nil
           self.cover_threat = nil
           self.peek_point = nil
