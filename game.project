@@ -27,3 +27,13 @@ shared_state = 1
 
 [sprite]
 max_count = 32768
+
+[factory]
+max_count = 4096
+
+[collection]
+max_instances = 4096
+
+
+[label]
+max_count = 4096

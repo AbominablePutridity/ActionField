@@ -5,20 +5,35 @@ local data = require("scripts.weapon_data")
 
 local M = {}
 
-function M.new_inventory(start)
+function M.new_inventory(start, owned)
+  owned = owned or nil
   local inv = {
     current = start or "pistol",
     ammo = {},
     reserve = {},
+    owned = {},
     reloading = false,
     reload_end = 0,
     next_shot = 0,
     recoil = 0,
     recoil_time = 0,
   }
+  if owned then
+    for _, name in ipairs(owned) do inv.owned[name] = true end
+  else
+    for name, _ in pairs(data.weapons) do inv.owned[name] = true end
+  end
+  if not inv.owned[inv.current] then
+    for name, _ in pairs(inv.owned) do inv.current = name; break end
+  end
   for name, w in pairs(data.weapons) do
-    inv.ammo[name] = w.mag_size
-    inv.reserve[name] = w.reserve_max
+    if inv.owned[name] then
+      inv.ammo[name] = w.mag_size
+      inv.reserve[name] = w.reserve_max
+    else
+      inv.ammo[name] = 0
+      inv.reserve[name] = 0
+    end
   end
   return inv
 end
@@ -38,6 +53,7 @@ end
 
 function M.set_weapon(inv, name)
   if not data.weapons[name] then return false end
+  if not (inv.owned and inv.owned[name]) then return false end
   if inv.current == name then return false end
   inv.current = name
   inv.reloading = false
@@ -47,16 +63,17 @@ end
 
 -- dir = 1 -> next weapon (mouse wheel down), dir = -1 -> previous.
 function M.cycle(inv, dir)
-  local order = data.order
-  local idx = 1
-  for i = 1, #order do
-    if order[i] == inv.current then
-      idx = i
-      break
-    end
+  local owned_list = {}
+  for _, name in ipairs(data.order) do
+    if inv.owned and inv.owned[name] then owned_list[#owned_list+1] = name end
   end
-  idx = ((idx - 1 + dir) % #order) + 1
-  inv.current = order[idx]
+  if #owned_list == 0 then return inv.current end
+  local idx = 1
+  for i = 1, #owned_list do
+    if owned_list[i] == inv.current then idx = i; break end
+  end
+  idx = ((idx - 1 + dir) % #owned_list) + 1
+  inv.current = owned_list[idx]
   inv.reloading = false
   M.reset_recoil(inv)
   return inv.current
@@ -64,7 +81,7 @@ end
 
 function M.set_slot(inv, slot)
   for _, name in ipairs(data.order) do
-    if data.weapons[name].slot == slot then
+    if data.weapons[name].slot == slot and (not inv.owned or inv.owned[name]) then
       return M.set_weapon(inv, name), name
     end
   end
@@ -120,12 +137,15 @@ end
 
 function M.refill_ammo(inv)
   for name, w in pairs(data.weapons) do
-    inv.reserve[name] = w.reserve_max
+    if not inv.owned or inv.owned[name] then
+      inv.reserve[name] = w.reserve_max
+    end
   end
 end
 
 function M.add_grenades(inv, count)
   local w = data.weapons.grenade
+  if not (inv.owned and inv.owned.grenade) then return end
   inv.reserve.grenade = math.min(w.reserve_max, inv.reserve.grenade + count)
   inv.ammo.grenade = w.mag_size
 end

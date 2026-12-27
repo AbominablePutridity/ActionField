@@ -6,8 +6,14 @@
 local world = require("scripts.world")
 local weapon_system = require("scripts.weapon_system")
 local weapon_data = require("scripts.weapon_data")
+local economy = require("scripts.economy")
 
-local MOVE_SPEED = 265
+local WEAPON_DISPLAY = {}
+for k, w in pairs(weapon_data.weapons) do
+  WEAPON_DISPLAY[hash(k)] = w.name
+end
+
+local MOVE_SPEED = 195
 local PLAYER_RADIUS = 20
 local RESPAWN_INVULN = 1.6
 local PICKUP_RADIUS = 34
@@ -39,6 +45,7 @@ local function update_hud(self)
   h.max_hp = self.max_hp
   h.armor = math.floor(self.armor + 0.5)
   h.helmet = self.helmet
+  h.money = economy.get_money("Player")
   h.alive = self.alive
   h.weapon = w.name
   h.ammo = self.inv.ammo[self.inv.current] or 0
@@ -76,6 +83,8 @@ local function apply_pickup(self, kind)
   elseif kind == "ammo" then
     weapon_system.refill_ammo(self.inv)
   elseif kind == "grenade" then
+    self.inv.owned = self.inv.owned or {}
+    self.inv.owned.grenade = true
     weapon_system.add_grenades(self.inv, 2)
   elseif kind == "armor" then
     self.armor = math.min(100, self.armor + 50)
@@ -113,7 +122,7 @@ local function fire(self, now, spread_override)
         if dist <= w.range + u.radius then
           local dot = (dx * ax + dy * ay) / math.max(dist, 0.001)
           if dot > 0.35 then
-            msg.post(u.url, "take_damage", { amount = w.damage, from = pos })
+            msg.post(u.url, "take_damage", { amount = w.damage, from = pos, shooter = self.unit_id, weapon = w.name })
             factory.create("#fx_factory", vmath.vector3((pos.x + u.pos.x) * 0.5, (pos.y + u.pos.y) * 0.5, 3),
               vmath.quat_rotation_z(math.random() * 6.28), { anim = hash("hit_spark") })
           end
@@ -128,6 +137,7 @@ local function fire(self, now, spread_override)
         vmath.quat_rotation_z(self.aim_angle), {
           team = hash("blue"), damage = w.damage, speed = w.bullet_speed, kind = hash("grenade"),
           fuse = w.fuse, area = w.blast_radius, scale = 1.0,
+          shooter = self.unit_id, weapon = hash(self.inv.current),
         })
       weapon_system.consume_shot(inv, now)
     else
@@ -138,6 +148,7 @@ local function fire(self, now, spread_override)
           vmath.quat_rotation_z(a), {
             team = hash("blue"), damage = w.damage, speed = w.bullet_speed, kind = hash("bullet"),
             scale = w.bullet_scale or 1.0,
+            shooter = self.unit_id, weapon = hash(self.inv.current),
           })
       end
       weapon_system.consume_shot(inv, now)
@@ -180,7 +191,10 @@ local function die(self)
   set_tint(self, 0.35, 0.35, 0.35, 0.55)
   local unit = world.units[self.unit_id]
   if unit then unit.alive = false end
-  msg.post(world.manager_url, "unit_died", { team = "blue", kind = "player" })
+  msg.post(world.manager_url, "unit_died", {
+    team = "blue", kind = "player", name = "Player",
+    killer_name = self.last_killer_name, weapon_name = self.last_weapon_name,
+  })
 end
 
 local function respawn(self, pos)
@@ -191,6 +205,7 @@ local function respawn(self, pos)
   self.charge_start = nil
   self.charging = false
   self.invulnerable_until = self.time + RESPAWN_INVULN
+  self.vel_x, self.vel_y = 0, 0
   weapon_system.reset_recoil(self.inv)
   set_tint(self, 1, 1, 1, 1)
   local unit = world.units[self.unit_id]
@@ -216,18 +231,35 @@ function init(self)
   self.weapon_anim = nil
   self.aim_angle = 0
   self.keys = { w = false, a = false, s = false, d = false }
+  self.vel_x, self.vel_y = 0, 0
   self.trigger = false
   self.trigger_pressed = false
   self.charge_start = nil
   self.charge_spread = nil
   self.charging = false
-  self.inv = weapon_system.new_inventory("pistol")
+  world.stats["Player"] = world.stats["Player"] or { team = "blue", kills = 0, deaths = 0, money = 100 }
+  if world.stats["Player"].money == nil then world.stats["Player"].money = 100 end
+  if world.player_inventory then
+    self.inv = world.player_inventory
+    self.inv.reloading = false
+    self.inv.reload_end = 0
+  else
+    self.inv = economy.new_inventory(nil, "pistol", false)
+    world.player_inventory = self.inv
+  end
+  self.last_killer_name = nil
+  self.last_weapon_name = nil
 
   local pos = go.get_position()
   self.unit_id = world.add_unit({
     url = self.url, team = "blue", kind = "player", is_player = true,
     alive = true, pos = vmath.vector3(pos.x, pos.y, 0), radius = PLAYER_RADIUS,
   })
+  local pu = world.units[self.unit_id]
+  if pu then pu.name = "Player" end
+  world.unit_names[self.unit_id] = "Player"
+  world.stats["Player"] = world.stats["Player"] or { team = "blue", kills = 0, deaths = 0 }
+  world.round_stats["Player"] = { kills = 0, deaths = 0 }
   msg.post(world.manager_url, "player_spawned", { url = self.url })
 
   go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
@@ -274,17 +306,30 @@ function update(self, dt)
   if self.keys.s then my = my - 1 end
   if not world.match.running or world.menu_open then mx, my = 0, 0 end
   local moving = (mx ~= 0 or my ~= 0)
+  local target_vx, target_vy = 0, 0
   if moving then
     local inv_len = 1 / math.sqrt(mx * mx + my * my)
     mx, my = mx * inv_len, my * inv_len
-    local step = MOVE_SPEED * math.min(dt, 0.05)
-    local np = world.move_unit(pos, mx * step, my * step, PLAYER_RADIUS)
+    target_vx, target_vy = mx * MOVE_SPEED, my * MOVE_SPEED
+  end
+  self.vel_x = self.vel_x or 0
+  self.vel_y = self.vel_y or 0
+  local rate = 7.0
+  local k = math.min(1, rate * math.min(dt, 0.05))
+  self.vel_x = self.vel_x + (target_vx - self.vel_x) * k
+  self.vel_y = self.vel_y + (target_vy - self.vel_y) * k
+  local sv = math.sqrt(self.vel_x * self.vel_x + self.vel_y * self.vel_y)
+  if sv > 0.5 then
+    local step_x = self.vel_x * math.min(dt, 0.05)
+    local step_y = self.vel_y * math.min(dt, 0.05)
+    local np = world.move_unit(pos, step_x, step_y, PLAYER_RADIUS)
     if np.x ~= pos.x or np.y ~= pos.y then
       go.set_position(vmath.vector3(np.x, np.y, pos.z))
       pos = np
       if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
     end
   end
+  moving = sv > 40
 
   -- aim at the cursor (camera.script converts mouse position to world space)
   local target = world.mouse.world
@@ -352,6 +397,27 @@ function on_input(self, action_id, action)
     world.mouse.x = action.x
     world.mouse.y = action.y
   end
+  if world.buy_open and not world.menu_open then
+    for slot = 1, 10 do
+      if action.pressed and action_id == hash("slot_" .. slot) then
+        for name, w in pairs(weapon_data.weapons) do
+          if w.slot == slot then
+            local ok, msgtxt = economy.buy(self.inv, name, "Player")
+            if ok then
+              self.weapon_anim = nil
+              self.charge_start = nil
+              update_weapon_sprite(self)
+            end
+            world.hud.buy_msg = msgtxt or ""
+            return
+          end
+        end
+        return
+      end
+    end
+    -- buy grenade with 0? already slot 10 maps grenade if present
+    return
+  end
   if world.menu_open then return end
   if action_id == hash("up") then
     self.keys.w = (action.value or 0) > 0.5
@@ -406,6 +472,26 @@ function on_message(self, message_id, message, sender)
     if self.invulnerable_until > self.time then return end
     local amount = message.amount or 0
     if amount <= 0 then return end
+    if message.shooter then
+      local su = world.units[message.shooter]
+      local sname = su and su.name
+      if not sname and world.unit_names then sname = world.unit_names[message.shooter] end
+      self.last_killer_name = sname or message.shooter_name
+    end
+    if message.weapon then
+      local w = message.weapon
+      if type(w) ~= "string" then
+        w = WEAPON_DISPLAY[w] or tostring(w)
+      end
+      self.last_weapon_name = w
+    end
+    if message.shooter then
+      local su = world.units[message.shooter]
+      local sname = su and su.name
+      if not sname and world.unit_names then sname = world.unit_names[message.shooter] end
+      if sname then economy.add_money(sname, message.amount or amount) end
+    end
+    msg.post(world.manager_url, "spawn_blood", { pos = go.get_position() })
     -- armor absorbs half of the damage until it is depleted, helmet cuts 20%
     if self.armor > 0 then
       local absorbed = math.min(self.armor, amount * 0.5)
@@ -426,5 +512,6 @@ function on_message(self, message_id, message, sender)
 end
 
 function final(self)
+  world.player_inventory = self.inv
   world.remove_unit(self.unit_id)
 end

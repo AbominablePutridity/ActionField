@@ -13,6 +13,7 @@
 --  * it fires its weapon with spread, recoil build-up and physical kickback.
 go.property("team", hash("red"))
 go.property("unit_type", hash("runner"))
+go.property("bot_index", 0)
 go.property("hp_scale", 1.0)
 go.property("dmg_scale", 1.0)
 
@@ -20,7 +21,10 @@ local world = require("scripts.world")
 local map_data = require("scripts.map_data")
 local enemy_data = require("scripts.enemy_data")
 local weapon_data = require("scripts.weapon_data")
+local WEAPON_DISPLAY = {}
+for k, w in pairs(weapon_data.weapons) do WEAPON_DISPLAY[hash(k)] = w.name end
 local weapon_system = require("scripts.weapon_system")
+local economy = require("scripts.economy")
 
 local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
 local UNIT_NAME = {
@@ -95,6 +99,7 @@ local function bot_fire(self, now, pos, target)
     vmath.quat_rotation_z(ang), {
       team = self.team, damage = gun.damage * cfg.dmg_scale * self.dmg_scale,
       speed = gun.bullet_speed * 0.92, kind = hash("bullet"), scale = 0.9,
+      shooter = self.unit_id, weapon = hash(self.cfg.weapon),
     })
   factory.create("#fx_factory", vmath.vector3(muzzle.x, muzzle.y, 3),
     vmath.quat_rotation_z(self.angle), { anim = hash("muzzle_flash"), scale = 0.9 })
@@ -231,6 +236,36 @@ function init(self)
     alive = true, pos = vmath.vector3(pos.x, pos.y, 0), radius = self.cfg.radius,
   })
 
+  -- stable name + stats entry so kill feed and the final leaderboard work
+  local idx = self.bot_index or 0
+  if idx < 1 then idx = self.unit_id end
+  self.name = (self.team_name == "red" and "Enemy " or "Ally ") .. idx
+  self.last_killer_name = nil
+  self.last_weapon_name = nil
+  local u = world.units[self.unit_id]
+  if u then u.name = self.name end
+  world.unit_names[self.unit_id] = self.name
+  world.stats[self.name] = world.stats[self.name] or { team = self.team_name, kills = 0, deaths = 0, money = 0 }
+  world.round_stats[self.name] = world.round_stats[self.name] or { kills = 0, deaths = 0 }
+  -- economy: bots buy weapons per round, keyed by their own name
+  local round = (world.match and world.match.round) or 1
+  local primary, has_grenade = economy.bot_buy(self.name, round)
+  if primary then
+    self.cfg.weapon = primary
+  else
+    self.cfg.weapon = "pistol"
+  end
+  self.gun = weapon_data.weapons[self.cfg.weapon] or weapon_data.weapons.rifle
+  self.ammo = self.gun.mag_size
+  -- lane assignment (left / center / right)
+  self.lane_index = (idx - 1) % 3
+  local lanes = { map_data.WIDTH * 0.18, map_data.WIDTH * 0.5, map_data.WIDTH * 0.82 }
+  self.lane_x = lanes[self.lane_index + 1]
+  -- cover state extras
+  self.cover_wall = nil
+  self.cover_peeks = 0
+  self.saw_enemy_this_peek = false
+
   local s = self.cfg.scale
   go.set("#sprite", "scale", vmath.vector3(s, s, 1))
   local prefix = (self.team_name == "red") and "enemy_" or "ally_"
@@ -238,6 +273,14 @@ function init(self)
   sprite.play_flipbook("#weapon_sprite", hash(self.gun.sprite))
   go.set_rotation(vmath.quat_rotation_z(self.angle))
   set_tint(self, 1, 1, 1, 1)
+  local col = (self.team_name == "red") and vmath.vector4(1.0, 0.5, 0.5, 1) or vmath.vector4(0.5, 0.7, 1.0, 1)
+  local lid = factory.create("#label_factory", vmath.vector3(pos.x, pos.y - 34, 10), nil, nil)
+  if lid then
+    self.label_url = lid
+    label.set_text(lid, self.name)
+    local lurl = msg.url(nil, lid, "label")
+    go.set(lurl, "color", col)
+  end
 end
 
 local function die(self)
@@ -248,7 +291,7 @@ local function die(self)
   world.remove_unit(self.unit_id)
   factory.create("#fx_factory", vmath.vector3(pos.x, pos.y, 3), vmath.quat_rotation_z(0),
     { anim = hash("hit_spark"), scale = 1.3 })
-  msg.post(world.manager_url, "unit_died", { team = self.team_name, kind = self.type_name })
+  msg.post(world.manager_url, "unit_died", { team = self.team_name, kind = self.type_name, name = self.name, killer_name = self.last_killer_name, weapon_name = self.last_weapon_name })
   go.delete()
 end
 
@@ -267,6 +310,10 @@ function update(self, dt)
   local pos = go.get_position()
   local unit = world.units[self.unit_id]
   if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+  if self.label_url then
+    go.set_position(vmath.vector3(pos.x, pos.y - 34, 10), self.label_url)
+    go.set_rotation(vmath.quat(), self.label_url)
+  end
 
   if not world.match.running or world.menu_open then
     go.set_rotation(vmath.quat_rotation_z(self.angle))
@@ -293,6 +340,10 @@ function update(self, dt)
       -- lost sight: remember where the enemy was and go looking there
       self.target = nil
       if self.last_seen then
+        self.cover = nil
+        self.cover_threat = nil
+        self.peek_point = nil
+        self.cover_peeks = 0
         self.investigate = vmath.vector3(self.last_seen.x, self.last_seen.y, 0)
         self.investigate_until = now + 7.0
         self.path = nil
@@ -439,10 +490,66 @@ function update(self, dt)
     else
       if (not self.roam) or now >= self.roam_until
         or ((self.roam.x - pos.x) ^ 2 + (self.roam.y - pos.y) ^ 2 < 42 * 42) then
-        if base and math.random() < 0.3 then
-          self.roam = world.nearest_floor_point(base.x + math.random(-260, 260), base.y + math.random(-260, 260)) or base
+        local w = nil
+        local best_d2 = nil
+        for _, ww in ipairs(map_data.walls) do
+          if math.abs(ww.pos.x - self.lane_x) <= 32 then
+            local toward = (self.team_name == "red") and -1 or 1
+            local ahead = (ww.pos.y - pos.y) * toward
+            if ahead > 30 then
+              local d2 = (ww.pos.x - pos.x) ^ 2 + (ww.pos.y - pos.y) ^ 2
+              if not best_d2 or d2 < best_d2 then best_d2 = d2; w = ww end
+            end
+          end
+        end
+        local enemy_base = world.bases[enemy_team]
+        if w and enemy_base then
+          local off = 32 + cfg.radius + 6
+          local sides = { {1,0}, {-1,0}, {0,1}, {0,-1} }
+          local cover = nil
+          for _, sd in ipairs(sides) do
+            local px = w.pos.x + sd[1] * off
+            local py = w.pos.y + sd[2] * off
+            if px > 40 and px < map_data.WIDTH - 40 and py > 40 and py < map_data.HEIGHT - 40 then
+              local col, row = map_data.cell_of(px, py)
+              local wc = map_data.wall_cells[row]
+              local inwall = (wc and wc[col]) and true or false
+              if not inwall then
+                local pnt = vmath.vector3(px, py, 0)
+                if not world.line_of_sight(pnt, enemy_base) then
+                  cover = pnt
+                  break
+                end
+              end
+            end
+          end
+          if cover then
+            cover.x = self.lane_x
+            local sp = world.nearest_floor_point(self.lane_x, cover.y)
+            if sp then cover = sp end
+            self.roam = cover
+            self.cover = cover
+            self.cover_threat = vmath.vector3(base.x, base.y, 0)
+            self.peek_point = cover
+            self.peeking = false
+            self.peek_at = now + 0.1 + math.random() * 0.3
+            self.cover_peeks = 0
+            self.saw_enemy_this_peek = false
+            reset_combat_path(self)
+          else
+            self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
+          self.cover = nil
+          self.cover_threat = nil
+          self.peek_point = nil
+            self.cover = nil
+            self.cover_threat = nil
+            self.peek_point = nil
+          end
         else
-          self.roam = world.random_floor_point(pos, 280)
+          self.roam = world.nearest_floor_point(self.lane_x, pos.y + ((self.team_name == "red") and -160 or 160)) or pos
+          self.cover = nil
+          self.cover_threat = nil
+          self.peek_point = nil
         end
         self.roam_until = now + 7.0 + math.random() * 4.0
       end
@@ -505,7 +612,77 @@ function update(self, dt)
         end
       end
     end
-    if vx ~= 0 or vy ~= 0 then
+    -- search-mode cover play: peek from cover toward enemy base
+    if self.cover and base then
+      local cdx, cdy = self.cover.x - pos.x, self.cover.y - pos.y
+      local at_cover = (cdx * cdx + cdy * cdy) < 26 * 26
+      if now >= self.peek_at then
+        if not self.peeking then
+          self.peeking = true
+          self.peek_until = now + PEEK_TIME_MIN + math.random() * (PEEK_TIME_MAX - PEEK_TIME_MIN)
+          if not self.peek_point then
+            self.peek_point = world.find_peek(self.cover, base, cfg.radius)
+          end
+        end
+        if now < self.peek_until then
+          local pp = self.peek_point
+          if pp then
+            local wp = combat_waypoint(self, pos, pp)
+            if wp then
+              local pdx, pdy = wp.x - pos.x, wp.y - pos.y
+              if pdx * pdx + pdy * pdy > 20 * 20 then
+                vx, vy = pdx, pdy
+              end
+            end
+          end
+        else
+          self.peeking = false
+          if not self.saw_enemy_this_peek then
+            self.cover_peeks = (self.cover_peeks or 0) + 1
+          else
+            self.cover_peeks = 0
+          end
+          self.saw_enemy_this_peek = false
+          if self.cover_peeks >= 3 then
+            self.cover = nil
+            self.cover_threat = nil
+            self.peek_point = nil
+            self.cover_wall = nil
+            self.cover_peeks = 0
+            self.cover_check_at = 0
+            self.roam = nil
+            self.roam_until = 0
+            reset_combat_path(self)
+          end
+          self.peek_at = now + HIDE_TIME_MIN + math.random() * (HIDE_TIME_MAX - HIDE_TIME_MIN)
+          if self.cover then
+            self.peek_point = self.cover
+          end
+          reset_combat_path(self)
+          if self.cover and not at_cover then
+            local wp = combat_waypoint(self, pos, self.cover)
+            if wp then
+              vx, vy = wp.x - pos.x, wp.y - pos.y
+            else
+              vx, vy = cdx, cdy
+            end
+          end
+        end
+      else
+        if not at_cover then
+          local wp = combat_waypoint(self, pos, self.cover)
+          if wp then
+            vx, vy = wp.x - pos.x, wp.y - pos.y
+          else
+            vx, vy = cdx, cdy
+          end
+        end
+      end
+    end
+
+    if self.cover and base then
+      self.search_angle = math.atan2(base.y - pos.y, base.x - pos.x)
+    elseif vx ~= 0 or vy ~= 0 then
       self.search_angle = math.atan2(vy, vx)
     end
   end
@@ -525,6 +702,29 @@ function update(self, dt)
   end
 
   -- ---------------------------------------------------------------- move
+  -- keep bots in their assigned lane
+  if not has_target and self.lane_x then
+    vx = vx + (self.lane_x - pos.x) * 0.08
+  end
+  -- keep bots from piling up: steer away from nearby allies
+  local sep_x, sep_y = 0, 0
+  for _, u in pairs(world.units) do
+    if u.alive and u.team == self.team_name and u.id ~= self.unit_id then
+      local ax = pos.x - u.pos.x
+      local ay = pos.y - u.pos.y
+      local ad2 = ax * ax + ay * ay
+      if ad2 > 0 and ad2 < 140 * 140 then
+        local ad = math.sqrt(ad2)
+        local w = (140 - ad) / 140
+        sep_x = sep_x + ax / ad * w
+        sep_y = sep_y + ay / ad * w
+      end
+    end
+  end
+  if sep_x ~= 0 or sep_y ~= 0 then
+    vx = vx + sep_x * 2.0
+    vy = vy + sep_y * 2.0
+  end
   local moved = false
   if vx ~= 0 or vy ~= 0 then
     local len = math.sqrt(vx * vx + vy * vy)
@@ -600,6 +800,21 @@ function on_message(self, message_id, message, sender)
     if not self.alive or not world.match.running then return end
     local amount = message.amount or 0
     if amount <= 0 then return end
+    msg.post(world.manager_url, "spawn_blood", { pos = go.get_position() })
+    if message.shooter then
+      local su = world.units[message.shooter]
+      local sname = su and su.name
+      if not sname and world.unit_names then sname = world.unit_names[message.shooter] end
+      self.last_killer_name = sname or message.shooter_name
+      if sname then economy.add_money(sname, amount) end
+    end
+    if message.weapon then
+      local w = message.weapon
+      if type(w) ~= "string" then
+        w = WEAPON_DISPLAY[w] or tostring(w)
+      end
+      self.last_weapon_name = w
+    end
     self.hp = self.hp - amount
     self.flash_until = self.time + 0.1
     set_tint(self, 2.0, 0.25, 0.25, 1)
@@ -644,5 +859,6 @@ function on_message(self, message_id, message, sender)
 end
 
 function final(self)
+  if self.label_url then go.delete(self.label_url) end
   world.remove_unit(self.unit_id)
 end

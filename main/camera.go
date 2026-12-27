@@ -10,7 +10,7 @@ embedded_components {
 embedded_components {
   id: "label_hp"
   type: "label"
-  data: "text: \"HP 100/100   ARMOR 0\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 640.0 y: 24.0 z: 0.0 }\ncolor { x: 0.85 y: 1.0 z: 0.85 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_W\nblend_mode: BLEND_MODE_ALPHA\nline_break: false\n"
+  data: "text: \"HP 100/100   ARMOR 0\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 760.0 y: 24.0 z: 0.0 }\ncolor { x: 0.85 y: 1.0 z: 0.85 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_W\nblend_mode: BLEND_MODE_ALPHA\nline_break: false\n"
   position {
     x: -620.0
     y: 336.0
@@ -64,6 +64,46 @@ embedded_components {
   position {
     x: -620.0
     y: 306.0
+    z: 100.0
+  }
+}
+embedded_components {
+  id: "label_killfeed"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 420.0 y: 200.0 z: 0.0 }\ncolor { x: 1.0 y: 1.0 z: 1.0 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_E\nblend_mode: BLEND_MODE_ALPHA\nline_break: true\n"
+  position {
+    x: 620.0
+    y: 120.0
+    z: 100.0
+  }
+}
+embedded_components {
+  id: "label_scoreboard"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 760.0 y: 520.0 z: 0.0 }\ncolor { x: 1.0 y: 1.0 z: 1.0 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_CENTER\nblend_mode: BLEND_MODE_ALPHA\nline_break: true\n"
+  position {
+    x: 0.0
+    y: 0.0
+    z: 100.0
+  }
+}
+embedded_components {
+  id: "label_buy"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 1100.0 y: 520.0 z: 0.0 }\ncolor { x: 0.9 y: 0.95 z: 1.0 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_CENTER\nblend_mode: BLEND_MODE_ALPHA\nline_break: true\n"
+  position {
+    x: 0.0
+    y: 0.0
+    z: 100.0
+  }
+}
+embedded_components {
+  id: "label_victory"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 900.0 y: 520.0 z: 0.0 }\ncolor { x: 1.0 y: 0.9 z: 0.3 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_CENTER\nblend_mode: BLEND_MODE_ALPHA\nline_break: true\n"
+  position {
+    x: 0.0
+    y: 0.0
     z: 100.0
   }
 }

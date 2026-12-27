@@ -37,3 +37,8 @@ embedded_components {
   type: "factory"
   data: "prototype: \"/main/enemy.go\"\nload_dynamically: false\n"
 }
+embedded_components {
+  id: "blood_factory"
+  type: "factory"
+  data: "prototype: \"/main/blood.go\"\nload_dynamically: false\n"
+}

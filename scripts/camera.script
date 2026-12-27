@@ -3,6 +3,8 @@
 -- camera game object, so they stay on screen.
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
+local weapon_data = require("scripts.weapon_data")
+local economy = require("scripts.economy")
 
 local VIEW_W, VIEW_H = 1280, 720
 local HALF_W, HALF_H = VIEW_W / 2, VIEW_H / 2
@@ -19,6 +21,9 @@ function init(self)
   msg.post(".", "acquire_input_focus")
   self.pos = vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 0)
   self.snapped = false
+  self.show_scoreboard = false
+  self.sorted_names = nil
+  self.sorted_count = 0
   world.cam_pos = self.pos
 end
 
@@ -26,6 +31,10 @@ function on_input(self, action_id, action)
   if action.x and action.y then
     world.mouse.x = action.x
     world.mouse.y = action.y
+  end
+  if action_id == hash("scoreboard") then
+    if action.pressed then self.show_scoreboard = true
+    elseif action.released then self.show_scoreboard = false end
   end
 end
 
@@ -49,8 +58,13 @@ function update(self, dt)
   end
   local target_x, target_y = self.pos.x, self.pos.y
   if follow then
-    target_x = follow.pos.x + (world.mouse.x - HALF_W) * LOOK_AHEAD
-    target_y = follow.pos.y + (world.mouse.y - HALF_H) * LOOK_AHEAD
+    local ax = world.mouse.x - HALF_W
+    local ay = world.mouse.y - HALF_H
+    local len = math.sqrt(ax * ax + ay * ay)
+    if len > 1 then ax, ay = ax / len, ay / len else ax, ay = 0, 0 end
+    local lead = 280
+    target_x = follow.pos.x + ax * lead
+    target_y = follow.pos.y + ay * lead
   end
   local tx, ty = clamp_cam(target_x, target_y)
   if not self.snapped and player then
@@ -114,6 +128,102 @@ function update_hud(self)
   if bs.red.contested then cap_text = cap_text .. "   |   RED BASE CONTESTED" end
   if bs.neutral.contested then cap_text = cap_text .. "   |   CENTER CONTESTED" end
   label.set_text("#label_cap", cap_text)
+
+  -- kill feed (last 6 kills within 8 seconds)
+  local nowt = (world.match and world.match.time) or 0
+  local recent = {}
+  if world.kill_feed then
+    for _, e in ipairs(world.kill_feed) do
+      if nowt - (e.time or 0) < 8 then
+        recent[#recent + 1] = e.text
+      end
+    end
+  end
+  while #recent > 6 do table.remove(recent, 1) end
+  label.set_text("#label_killfeed", table.concat(recent, "\n"))
+
+  -- scoreboard (Tab): top 9 per team by kills (total and this round)
+  if self.show_scoreboard then
+    local function top_for(team)
+      local names = {}
+      for n, s in pairs(world.stats or {}) do
+        if (s.team or "") == team then
+          local r = world.round_stats[n] or { kills = 0, deaths = 0 }
+          names[#names + 1] = { name = n, tk = s.kills or 0, td = s.deaths or 0, rk = r.kills or 0, rd = r.deaths or 0 }
+        end
+      end
+      table.sort(names, function(a, b)
+        if a.tk ~= b.tk then return a.tk > b.tk end
+        if a.rk ~= b.rk then return a.rk > b.rk end
+        return a.name < b.name
+      end)
+      local out = {}
+      for i = 1, math.min(9, #names) do out[#out + 1] = names[i] end
+      return out
+    end
+    local blue = top_for("blue")
+    local red = top_for("red")
+    local lines = {}
+    lines[#lines + 1] = "SCOREBOARD  (hold TAB)   K/D = total (round)"
+    lines[#lines + 1] = "BLUE TOP 9"
+    for i, e in ipairs(blue) do
+      lines[#lines + 1] = string.format("%d. %-12s  %d/%d  (%d/%d)", i, e.name, e.tk, e.td, e.rk, e.rd)
+    end
+    if #blue == 0 then lines[#lines + 1] = "  (none)" end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "RED TOP 9"
+    for i, e in ipairs(red) do
+      lines[#lines + 1] = string.format("%d. %-12s  %d/%d  (%d/%d)", i, e.name, e.tk, e.td, e.rk, e.rd)
+    end
+    if #red == 0 then lines[#lines + 1] = "  (none)" end
+    label.set_text("#label_scoreboard", table.concat(lines, "\n"))
+  else
+    label.set_text("#label_scoreboard", "")
+  end
+
+  if world.buy_open then
+    local money = economy.get_money("Player")
+    local lines = {}
+    lines[#lines+1] = "BUY PHASE"
+    lines[#lines+1] = "MONEY: " .. tostring(money)
+    lines[#lines+1] = "Press number (1-0) to buy."
+    for name, w in pairs(weapon_data.weapons) do
+      lines[#lines+1] = tostring(w.slot) .. ". " .. w.name .. "  $" .. tostring(economy.price(name))
+    end
+    if world.hud.buy_msg ~= "" then
+      lines[#lines+1] = world.hud.buy_msg
+    end
+    label.set_text("#label_buy", table.concat(lines, string.char(10)))
+  else
+    label.set_text("#label_buy", "")
+  end
+
+  -- final victory screen
+  if world.final_victory then
+    local wteam = (world.match and world.match.winner) or "blue"
+    local tname = (wteam == "blue") and "BLUE" or "RED"
+    local names = {}
+    for n, st in pairs(world.stats or {}) do
+      if (st.team or "") == wteam then
+        names[#names+1] = { name = n, kills = st.kills or 0, deaths = st.deaths or 0 }
+      end
+    end
+    table.sort(names, function(a,b)
+      if a.kills ~= b.kills then return a.kills > b.kills end
+      return a.name < b.name
+    end)
+    local lines = {}
+    lines[#lines+1] = tname .. " TEAM WINS THE MATCH!"
+    lines[#lines+1] = "Leaderboard:"
+    for i = 1, math.min(10, #names) do
+      lines[#lines+1] = string.format("%d. %s  %d kills / %d deaths", i, names[i].name, names[i].kills, names[i].deaths)
+    end
+    lines[#lines+1] = ""
+    lines[#lines+1] = "Press R to play again, Esc for main menu."
+    label.set_text("#label_victory", table.concat(lines, string.char(10)))
+  else
+    label.set_text("#label_victory", "")
+  end
 
   if m.final then
     label.set_text("#label_banner", m.message or "")

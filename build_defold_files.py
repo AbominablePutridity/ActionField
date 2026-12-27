@@ -88,7 +88,8 @@ def camera_data():
             "orthographic_mode: ORTHO_MODE_FIXED\n")
 
 
-def label_data(text, size_w, size_h, r, g, b, pivot):
+def label_data(text, size_w, size_h, r, g, b, pivot, line_break=False):
+    lb = "true" if line_break else "false"
     return ("text: %s\n"
             "font: \"/builtins/fonts/default.font\"\n"
             "material: \"/builtins/fonts/label-df.material\"\n"
@@ -100,7 +101,7 @@ def label_data(text, size_w, size_h, r, g, b, pivot):
             "tracking: 0.0\n"
             "pivot: %s\n"
             "blend_mode: BLEND_MODE_ALPHA\n"
-            "line_break: false\n" % (q(text), n(size_w), n(size_h), n(r), n(g), n(b), pivot))
+            "line_break: %s\n" % (q(text), n(size_w), n(size_h), n(r), n(g), n(b), pivot, lb))
 
 
 def write(name, text):
@@ -123,6 +124,7 @@ def build():
     # ---- enemy.go
     s = script_comp("enemy", "/scripts/enemy.script")
     s += embedded("sprite", "sprite", sprite("enemy_runner_walk"))
+    s += embedded("label_name", "label", label_data("", 160, 16, 1.0, 1.0, 1.0, "PIVOT_CENTER"), 0.0, -34.0, 10.0)
     s += embedded("weapon_sprite", "sprite", sprite("weapon_rifle"), 28.0, -4.0, 0.1)
     s += embedded("collisionobject", "collisionobject",
                   collision("DYNAMIC", "enemy", ["walls"], "SPHERE", radius=20.0, locked=True))
@@ -186,20 +188,22 @@ def build():
     # ---- camera.go (camera + HUD labels)
     s = script_comp("camera", "/scripts/camera.script")
     s += embedded("camera_component", "camera", camera_data())
-    s += embedded("label_hp", "label", label_data("HP 100/100   ARMOR 0", 640, 24, 0.85, 1.0, 0.85, "PIVOT_W"), -620.0, 336.0, 100.0)
+    s += embedded("label_hp", "label", label_data("HP 100/100   ARMOR 0", 760, 24, 0.85, 1.0, 0.85, "PIVOT_W"), -620.0, 336.0, 100.0)
     s += embedded("label_status", "label", label_data("WAVE 0   |   RED LEFT 20   |   BLUE RESERVES 8", 860, 24, 1.0, 0.92, 0.6, "PIVOT_CENTER"), 0.0, 336.0, 100.0)
     s += embedded("label_weapon", "label", label_data("Glock 17   17 / 68", 620, 24, 1.0, 1.0, 1.0, "PIVOT_E"), 620.0, 336.0, 100.0)
     s += embedded("label_banner", "label", label_data("", 1000, 40, 1.0, 0.85, 0.3, "PIVOT_CENTER"), 0.0, 90.0, 100.0)
     s += embedded("label_cap", "label", label_data("BLUE BASE 0%   |   RED BASE 0%", 820, 24, 0.8, 0.9, 1.0, "PIVOT_E"), 620.0, -338.0, 100.0)
     s += embedded("label_hint", "label", label_data("WASD move | LMB shoot | R reload | 1-0 / wheel weapon | F1 Factory  F2 Desert  F3 Maya", 1000, 24, 0.65, 0.68, 0.72, "PIVOT_W"), -620.0, 306.0, 100.0)
+    s += embedded("label_killfeed", "label", label_data("", 420, 200, 1.0, 1.0, 1.0, "PIVOT_E", True), 620.0, 120.0, 100.0)
+    s += embedded("label_scoreboard", "label", label_data("", 760, 520, 1.0, 1.0, 1.0, "PIVOT_CENTER", True), 0.0, 0.0, 100.0)
     write("camera.go", s)
 
     # ---- main.collection
     c = ['name: "main"', 'scale_along_z: 0',
          'instances {', '  id: "manager"', '  prototype: "/main/manager.go"', '}',
          'instances {', '  id: "camera"', '  prototype: "/main/camera.go"',
-         '  position {', '    x: 1280.0', '    y: 800.0', '    z: 0.0', '  }', '}']
-         'instances {', '  id: "menu"', '  prototype: "/main/menu.go"', '}',
+         '  position {', '    x: 1280.0', '    y: 800.0', '    z: 0.0', '  }', '}',
+         'instances {', '  id: "menu"', '  prototype: "/main/menu.go"', '}']
     write("main.collection", "\n".join(c) + "\n")
 
 

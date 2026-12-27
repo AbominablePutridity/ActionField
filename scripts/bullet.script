@@ -9,9 +9,17 @@ go.property("kind", hash("bullet"))
 go.property("fuse", 1.7)
 go.property("area", 150)
 go.property("scale", 1.0)
+go.property("shooter", 0)
+go.property("weapon", hash("rifle"))
 
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
+local weapon_data = require("scripts.weapon_data")
+
+local WEAPON_DISPLAY = {}
+for k, w in pairs(weapon_data.weapons) do
+  WEAPON_DISPLAY[hash(k)] = w.name
+end
 
 local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
 
@@ -52,7 +60,7 @@ end
 
 local function explode(self)
   local pos = go.get_position()
-  world.damage_area(pos, self.area, self.damage, self.team_name)
+  world.damage_area(pos, self.area, self.damage, self.team_name, self.shooter, WEAPON_DISPLAY[self.weapon] or "Grenade")
   spawn_fx(pos, 0, hash("explosion"), self.area / 80)
   go.delete()
 end
@@ -134,7 +142,7 @@ function update(self, dt)
 
   local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, 5)
   if unit and unit_t <= wall_t then
-    msg.post(unit.url, "take_damage", { amount = self.damage, from = from })
+    msg.post(unit.url, "take_damage", { amount = self.damage, from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet" })
     spawn_fx(unit_point, self.angle + math.random() * 3.0, hash("hit_spark"), 1.0)
     unregister(self)
     go.delete()

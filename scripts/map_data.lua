@@ -163,68 +163,61 @@ function M.find_path(sx, sy, gx, gy)
   if not (M.walkable[sr] and M.walkable[sr][sc]) then return nil end
   if not (M.walkable[gr] and M.walkable[gr][gc]) then return nil end
 
-  local function h(c, r) return math.abs(c - gc) + math.abs(r - gr) end
-  local open = { { c = sc, r = sr, g = 0, f = h(sc, sr), parent = nil } }
-  local closed = {}
-  local found = nil
-  while #open > 0 do
-    -- pick lowest f
-    local bi = 1
-    for i = 2, #open do
-      if open[i].f < open[bi].f then bi = i end
-    end
-    local cur = table.remove(open, bi)
-    local key = cur.r * 1000 + cur.c
-    if closed[key] then
-      -- already processed
-    else
-      closed[key] = true
-      if cur.c == gc and cur.r == gr then
-        found = cur
-        break
-      end
-      local neigh = { { cur.c + 1, cur.r }, { cur.c - 1, cur.r },
-                      { cur.c, cur.r + 1 }, { cur.c, cur.r - 1 } }
-      for _, n in ipairs(neigh) do
-        local nc, nr = n[1], n[2]
-        if nr >= 1 and nr <= M.ROWS and nc >= 1 and nc <= M.COLS then
-          if M.walkable[nr] and M.walkable[nr][nc] then
-            local nkey = nr * 1000 + nc
-            if not closed[nkey] then
-              local ng = cur.g + 1
-              -- check if already in open with lower g
-              local inopen = false
-              for _, o in ipairs(open) do
-                if o.c == nc and o.r == nr then
-                  inopen = true
-                  if ng < o.g then
-                    o.g = ng; o.f = ng + h(nc, nr); o.parent = cur
-                  end
-                  break
-                end
-              end
-              if not inopen then
-                open[#open + 1] = { c = nc, r = nr, g = ng, f = ng + h(nc, nr), parent = cur }
-              end
-            end
+  -- BFS on the unweighted tile grid (all steps cost 1): O(V) instead of
+  -- the previous O(V^2) A* with a linear open list. Same shortest paths.
+  local visited = {}
+  local pc = {}   -- parent col, keyed by r*1000+c
+  local pr = {}   -- parent row
+  local sq = sr * 1000 + sc
+  visited[sq] = true
+  local qh, qt = 1, 1
+  local qcx = { [1] = sc }
+  local qrx = { [1] = sr }
+  local goal_key = gr * 1000 + gc
+  while qh <= qt do
+    local cc = qcx[qh]
+    local cr = qrx[qh]
+    qh = qh + 1
+    if cc == gc and cr == gr then break end
+    -- four neighbours
+    local n1c, n1r = cc + 1, cr
+    local n2c, n2r = cc - 1, cr
+    local n3c, n3r = cc, cr + 1
+    local n4c, n4r = cc, cr - 1
+    local cand = { { n1c, n1r }, { n2c, n2r }, { n3c, n3r }, { n4c, n4r } }
+    for _, nn in ipairs(cand) do
+      local nc, nr = nn[1], nn[2]
+      if nr >= 1 and nr <= M.ROWS and nc >= 1 and nc <= M.COLS then
+        if M.walkable[nr] and M.walkable[nr][nc] then
+          local nkey = nr * 1000 + nc
+          if not visited[nkey] then
+            visited[nkey] = true
+            pc[nkey] = cc
+            pr[nkey] = cr
+            qt = qt + 1
+            qcx[qt] = nc
+            qrx[qt] = nr
           end
         end
       end
     end
   end
-  if not found then return nil end
+  if not visited[goal_key] then return nil end
   -- reconstruct
   local cells = {}
-  local node = found
-  while node and not (node.c == sc and node.r == sr) do
-    cells[#cells + 1] = { c = node.c, r = node.r }
-    node = node.parent
+  local cc, cr = gc, gr
+  while not (cc == sc and cr == sr) do
+    cells[#cells + 1] = { c = cc, r = cr }
+    local k = cr * 1000 + cc
+    local pcc = pc[k]
+    local pcr = pr[k]
+    cc, cr = pcc, pcr
   end
   -- reverse
   local out = {}
   for i = #cells, 1, -1 do
-    local cc = cells[i]
-    out[#out + 1] = M.tile_to_world(cc.c - 1, cc.r - 1)
+    local c2 = cells[i]
+    out[#out + 1] = M.tile_to_world(c2.c - 1, c2.r - 1)
   end
   return out
 end

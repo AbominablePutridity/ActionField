@@ -11,6 +11,10 @@ M.items = {}                 -- [url string] = {url, kind, pos, active}
 M.bases = {}                 -- [team] = base position
 M.central_cp = nil          -- world position of the central capture point
 M.bullets = {}               -- [go id] = {team, pos, dir, speed, alive}
+M.kill_feed = {}             -- list of {text, time}
+M.unit_names = {}           -- [unit id] = name (kept after death for kill attribution)
+M.stats = {}                -- persistent totals: [name] = {team, kills, deaths}
+M.round_stats = {}          -- current round: [name] = {kills, deaths}
 M.base_state = {
   blue = { progress = 0, contested = false },
   red = { progress = 0, contested = false },
@@ -19,6 +23,10 @@ M.base_state = {
 M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
+M.final_victory = false
+M.player_inventory = nil
+M.buy_open = false
+M.buy_until = 0
 M.menu_settings = { map = "factory", bots = 20, allies = 3, sensitivity = 1.0, rounds = 3 }
 M.cam_pos = vmath.vector3(1280, 800, 0)
 M.match = {
@@ -39,6 +47,8 @@ function M.clear_dynamic()
   M.items = {}
   M.bases = {}
   M.bullets = {}
+  M.kill_feed = {}
+  M.round_stats = {}
   M.base_state = {
     blue = { progress = 0, contested = false },
     red = { progress = 0, contested = false },
@@ -58,6 +68,7 @@ function M.add_unit(unit)
   M.next_unit_id = M.next_unit_id + 1
   unit.id = M.next_unit_id
   M.units[unit.id] = unit
+  if unit.name then M.unit_names[unit.id] = unit.name end
   return unit.id
 end
 
@@ -106,6 +117,14 @@ function M.line_of_sight(a, b)
   local dx = b.x - a.x
   local dy = b.y - a.y
   local dist = math.sqrt(dx * dx + dy * dy)
+  -- fast path: same tile and not a wall
+  local c1, r1 = map_data.cell_of(a.x, a.y)
+  local c2, r2 = map_data.cell_of(b.x, b.y)
+  if c1 == c2 and r1 == r2 then
+    local wc = map_data.wall_cells[r1]
+    if not (wc and wc[c1]) then return true end
+    return false
+  end
   local steps = math.ceil(dist / (map_data.TILE * 0.5))
   if steps < 1 then steps = 1 end
   for i = 0, steps do
@@ -153,14 +172,14 @@ function M.raycast_units(from, dir, max_dist, team, pad)
 end
 
 -- Area damage with linear falloff (grenades).
-function M.damage_area(center, radius, damage, team)
+function M.damage_area(center, radius, damage, team, shooter, weapon)
   for _, u in pairs(M.units) do
     if u.alive and u.team ~= team then
       local dx, dy = u.pos.x - center.x, u.pos.y - center.y
       local dist = math.sqrt(dx * dx + dy * dy)
       if dist <= radius + u.radius then
         local falloff = 1 - math.min(1, dist / (radius + u.radius)) * 0.65
-        msg.post(u.url, "take_damage", { amount = damage * falloff, from = center })
+        msg.post(u.url, "take_damage", { amount = damage * falloff, from = center, shooter = shooter, weapon = weapon })
       end
     end
   end
@@ -231,12 +250,31 @@ function M.random_floor_point(from, min_dist)
 end
 
 function M.nearest_floor_point(x, y)
-  local cells = map_data.floor_cells
+  local col, row = map_data.cell_of(x, y)
+  -- prefer the tile containing (x,y) if it is walkable
+  if map_data.walkable[row] and map_data.walkable[row][col] then
+    return map_data.tile_to_world(col - 1, row - 1)
+  end
+  -- otherwise search a small neighbourhood for the nearest walkable tile
   local best, bd = nil, math.huge
-  for _, p in ipairs(cells) do
-    local d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
-    if d < bd then
-      best, bd = p, d
+  for dr = -2, 2 do
+    for dc = -2, 2 do
+      local r, c = row + dr, col + dc
+      if r >= 1 and r <= map_data.ROWS and c >= 1 and c <= map_data.COLS then
+        if map_data.walkable[r] and map_data.walkable[r][c] then
+          local p = map_data.tile_to_world(c - 1, r - 1)
+          local d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+          if d < bd then best, bd = p, d end
+        end
+      end
+    end
+  end
+  if not best then
+    -- fallback: scan all floor cells
+    local cells = map_data.floor_cells
+    for _, p in ipairs(cells) do
+      local d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+      if d < bd then best, bd = p, d end
     end
   end
   return best
@@ -309,16 +347,21 @@ function M.dodge_dir(pos, team, radius)
   local found = false
   for _, b in pairs(M.bullets) do
     if b.alive and b.team ~= team then
-      local rx, ry = pos.x - b.pos.x, pos.y - b.pos.y
-      local ahead = rx * b.dir.x + ry * b.dir.y
-      if ahead > 0 and ahead < b.speed * 0.34 + 70 then
-        local perp = rx * (-b.dir.y) + ry * b.dir.x
-        if math.abs(perp) < radius + 22 then
-          local s = (perp >= 0) and 1 or -1
-          if math.abs(perp) < 1 then s = (b.dir.x >= 0) and 1 or -1 end
-          dx = dx + (-b.dir.y) * s
-          dy = dy + b.dir.x * s
-          found = true
+      local bx, by = b.pos.x - pos.x, b.pos.y - pos.y
+      local d2 = bx * bx + by * by
+      local maxd = b.speed * 0.34 + 70 + 40
+      if d2 <= maxd * maxd then
+        local rx, ry = -bx, -by
+        local ahead = rx * b.dir.x + ry * b.dir.y
+        if ahead > 0 and ahead < b.speed * 0.34 + 70 then
+          local perp = rx * (-b.dir.y) + ry * b.dir.x
+          if math.abs(perp) < radius + 22 then
+            local s = (perp >= 0) and 1 or -1
+            if math.abs(perp) < 1 then s = (b.dir.x >= 0) and 1 or -1 end
+            dx = dx + (-b.dir.y) * s
+            dy = dy + b.dir.x * s
+            found = true
+          end
         end
       end
     end

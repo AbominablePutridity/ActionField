@@ -1,34 +1,23 @@
 image: "/assets/images/tileset.png"
 tile_width: 64
 tile_height: 64
-tile_margin: 0
-tile_spacing: 0
-collision: ""
-material_tag: "tile"
 collision_groups: "walls"
+animations {
+  id: "crate"
+  start_tile: 4
+  end_tile: 4
+  fps: 0
+}
 animations {
   id: "floor"
   start_tile: 1
   end_tile: 2
   fps: 0
-  flip_horizontal: 0
-  flip_vertical: 0
 }
 animations {
   id: "wall"
   start_tile: 3
   end_tile: 3
   fps: 0
-  flip_horizontal: 0
-  flip_vertical: 0
-}
-animations {
-  id: "crate"
-  start_tile: 4
-  end_tile: 4
-  fps: 0
-  flip_horizontal: 0
-  flip_vertical: 0
 }
 extrude_borders: 2
-sprite_trim_mode: SPRITE_TRIM_MODE_OFF

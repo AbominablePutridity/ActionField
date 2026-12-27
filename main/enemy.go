@@ -32,3 +32,8 @@ embedded_components {
   type: "factory"
   data: "prototype: \"/main/fx.go\"\nload_dynamically: false\n"
 }
+embedded_components {
+  id: "label_factory"
+  type: "factory"
+  data: "prototype: \"/main/label.go\"\nload_dynamically: false\n"
+}

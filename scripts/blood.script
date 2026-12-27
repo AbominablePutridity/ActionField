@@ -1,0 +1,7 @@
+go.property("scale", 1.0)
+function init(self)
+  local s = 0.8 + math.random() * 0.8
+  go.set("#sprite", "scale", vmath.vector3(s, s, 1))
+  go.set("#sprite", "tint", vmath.vector4(0.55, 0.05, 0.05, 0.75))
+  go.set_rotation(vmath.quat_rotation_z(math.random() * 6.28))
+end

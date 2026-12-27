@@ -280,6 +280,60 @@ animations {
 }
 
 animations {
+  id: "enemy_runner_idle"
+  images {
+    image: "/assets/images/enemy_runner_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_idle"
+  images {
+    image: "/assets/images/enemy_tank_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_idle"
+  images {
+    image: "/assets/images/enemy_shooter_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_idle"
+  images {
+    image: "/assets/images/ally_runner_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_idle"
+  images {
+    image: "/assets/images/ally_tank_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_idle"
+  images {
+    image: "/assets/images/ally_shooter_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
   id: "muzzle_flash"
   images {
     image: "/assets/images/muzzle_flash_1.png"
