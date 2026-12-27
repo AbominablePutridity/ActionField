@@ -1,0 +1,12 @@
+-- One-shot visual effect (muzzle flash, hit spark, explosion).
+-- Plays the requested animation once and deletes itself when the animation ends.
+go.property("anim", hash("muzzle_flash"))
+go.property("scale", 1.0)
+
+function init(self)
+  local s = self.scale
+  go.set("#sprite", "scale", vmath.vector3(s, s, 1))
+  sprite.play_flipbook("#sprite", self.anim, function(self, message_id, message, sender)
+    go.delete()
+  end)
+end

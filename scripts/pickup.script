@@ -1,0 +1,41 @@
+-- Pickup on the floor: medkit, ammo, grenade, armor vest or helmet.
+-- The player takes it by distance check and sends "taken"; the wave manager
+-- sends "activate" again after the respawn timer.
+go.property("kind", hash("medkit"))
+
+local world = require("scripts.world")
+
+local KIND_NAME = {
+  [hash("medkit")] = "medkit",
+  [hash("ammo")] = "ammo",
+  [hash("grenade")] = "grenade",
+  [hash("armor")] = "armor",
+  [hash("helmet")] = "helmet",
+}
+
+function init(self)
+  self.url = msg.url()
+  self.key = tostring(self.url)
+  self.kind_name = KIND_NAME[self.kind] or "medkit"
+  world.items[self.key] = {
+    url = self.url, kind = self.kind_name, pos = go.get_position(), active = true,
+  }
+  sprite.play_flipbook("#sprite", hash("item_" .. self.kind_name))
+end
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("taken") then
+    local it = world.items[self.key]
+    if it then it.active = false end
+    go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 0.12))
+    msg.post(world.manager_url, "pickup_taken", { url = self.url, kind = self.kind_name })
+  elseif message_id == hash("activate") then
+    local it = world.items[self.key]
+    if it then it.active = true end
+    go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
+  end
+end
+
+function final(self)
+  world.items[self.key] = nil
+end

@@ -1,0 +1,370 @@
+-- Match manager: builds the active map (scripts/maps.lua), spawns pickups, the
+-- player, blue allies and red enemy waves. F1 / F2 / F3 load the Factory,
+-- Desert and Maya maps (the running match is rebuilt). Red waves grow in size,
+-- hit points and damage; red units spawn away from the camera.
+-- Blue wins by wiping out the red team or capturing the red base; red wins by
+-- wiping out the blue team or capturing the blue base.
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+
+local RED_RESERVE_TOTAL = 20
+local BLUE_RESERVE_TOTAL = 8
+local MAX_RED_ALIVE = 9
+local MAX_ALLY_ALIVE = 3
+local SPAWN_DELAY = 0.65
+local ALLY_SPAWN_DELAY = 0.55
+local WAVE_BREAK = 2.5
+local PLAYER_RESPAWN_TIME = 3.0
+local ALLY_RESPAWN_TIME = 5.5
+local PICKUP_RESPAWN_TIME = 14.0
+local MAP_KEYS = { [hash("map_1")] = "factory", [hash("map_2")] = "desert", [hash("map_3")] = "maya" }
+
+local function is_outside_camera(p, cam)
+  return math.abs(p.x - cam.x) > 690 or math.abs(p.y - cam.y) > 400
+end
+
+local function pick_spawn(team, avoid_camera)
+  local list = map_data.spawns[team]
+  local cam = world.cam_pos
+  local candidates = {}
+  for _, p in ipairs(list) do
+    if (not avoid_camera) or is_outside_camera(p, cam) then
+      candidates[#candidates + 1] = p
+    end
+  end
+  if #candidates == 0 then
+    local best, bd = list[1], -1
+    for _, p in ipairs(list) do
+      local dx, dy = p.x - cam.x, p.y - cam.y
+      local d = dx * dx + dy * dy
+      if d > bd then
+        best, bd = p, d
+      end
+    end
+    candidates[1] = best
+  end
+  local p = candidates[math.random(#candidates)]
+  return vmath.vector3(p.x + math.random(-6, 6), p.y + math.random(-6, 6), 2)
+end
+
+local function count_allies()
+  local n = 0
+  for _, u in pairs(world.units) do
+    if u.alive and u.team == "blue" and not u.is_player then n = n + 1 end
+  end
+  return n
+end
+
+-- Creates an object and remembers it so the whole map can be rebuilt later.
+local function spawn(self, factory_id, pos, rot, props)
+  local id = factory.create(factory_id, pos, rot, props)
+  if id ~= nil then
+    self.spawned[#self.spawned + 1] = id
+  end
+  return id
+end
+
+local function spawn_unit(self, unit_type, team, pos, hp_scale, dmg_scale)
+  spawn(self, "#enemy_factory", vmath.vector3(pos.x, pos.y, 2), nil, {
+    team = hash(team), unit_type = hash(unit_type),
+    hp_scale = hp_scale or 1.0, dmg_scale = dmg_scale or 1.0,
+  })
+end
+
+local function start_next_wave(self)
+  self.wave = self.wave + 1
+  local n = self.wave
+  local budget = math.min(3 + n, self.red_reserve)
+  if budget <= 0 then return end
+  self.red_reserve = self.red_reserve - budget
+  local hp_scale = 1 + 0.07 * (n - 1)
+  local dmg_scale = 1 + 0.05 * (n - 1)
+
+  local list = {}
+  for i = 1, budget do
+    local t = "runner"
+    local m = i % 5
+    if n >= 2 and (m == 2 or m == 3) then
+      t = "shooter"
+    elseif n >= 3 and m == 0 then
+      t = "tank"
+    elseif n >= 4 and m == 4 then
+      t = "tank"
+    end
+    list[i] = t
+  end
+  if n >= 2 and budget >= 3 then
+    list[2] = "shooter"   -- every wave after the first mixes at least two classes
+  end
+  for i = 1, budget do
+    self.pending_red[#self.pending_red + 1] = {
+      unit_type = list[i], hp_scale = hp_scale, dmg_scale = dmg_scale,
+    }
+  end
+
+  world.match.wave = n
+  world.match.message = "WAVE " .. n .. " INCOMING"
+  self.message_until = self.time + 3.0
+  self.wave_break = WAVE_BREAK
+  self.next_red_spawn = self.time + 0.2
+end
+
+local function end_match(self, winner, reason)
+  if self.match_over then return end
+  self.match_over = true
+  world.match.running = false
+  world.match.winner = winner
+  world.match.reason = reason
+  world.match.message = ""
+  if winner == "blue" then
+    self.blue_score = self.blue_score + 1
+  else
+    self.red_score = self.red_score + 1
+  end
+  world.match.blue_score = self.blue_score
+  world.match.red_score = self.red_score
+  -- decide if the match is over or another round follows
+  local over = false
+  local need = self.wins_needed or 3
+  if self.blue_score >= need or self.red_score >= need then over = true end
+  if self.round >= (self.max_rounds or 5) then over = true end
+  if over then
+    world.match.final = true
+    local wname = (self.blue_score > self.red_score) and "BLUE" or "RED"
+    world.match.message = string.format("FINAL: BLUE %d - %d RED  |  %s WINS", self.blue_score, self.red_score, wname)
+  else
+    self.next_round_at = self.time + 4.0
+    world.match.message = string.format("ROUND %d: %s WINS  |  SCORE BLUE %d - %d RED", self.round, (winner=="blue" and "BLUE" or "RED"), self.blue_score, self.red_score)
+  end
+end
+
+local function on_unit_died(self, message)
+  -- No respawns within a round (Counter-Strike style): dead units stay dead.
+  if self.match_over then return end
+  return
+end
+
+-- (Re)builds the world for the given map key (nil = keep the current map).
+local function start_match(self, map_key)
+  if map_key and map_key ~= map_data.key then
+    map_data.load(map_key)
+  end
+  -- remove every object of the previous match / map
+  for i = #self.spawned, 1, -1 do
+    local id = self.spawned[i]
+    if id ~= nil then
+      pcall(go.delete, id)
+    end
+  end
+  self.spawned = {}
+  world.clear_dynamic()
+  world.match = {
+    running = true, winner = nil, reason = "", time = 0,
+    wave = 0, red_reserve = self.red_reserve_total or 20, blue_reserve = BLUE_RESERVE_TOTAL, message = "",
+    round = self.round, max_rounds = self.max_rounds,
+    blue_score = self.blue_score, red_score = self.red_score, final = false,
+  }
+
+  self.time = 0
+  self.red_reserve = 0
+  self.blue_reserve = 0
+  self.wave = 1
+  self.wave_break = 1.5
+  self.pending_red = {}
+  self.pending_blue = {}
+  -- red team: all enemy bots queued for spawn at round start (no respawn)
+  local nred = self.red_reserve_total or 20
+  if nred < 1 then nred = 1 end
+  if nred > 60 then nred = 60 end
+  for i = 1, nred do
+    local t = "runner"
+    if i % 3 == 0 then t = "shooter" end
+    if i % 5 == 0 then t = "tank" end
+    self.pending_red[#self.pending_red + 1] = { unit_type = t, hp_scale = 1.0, dmg_scale = 1.0 }
+  end
+  -- blue team: bots-1 allies + the player (no respawn)
+  local ally_types = { "shooter", "runner", "tank", "shooter", "runner" }
+  local nallies = self.blue_ally_target or 19
+  if nallies < 1 then nallies = 1 end
+  if nallies > 60 then nallies = 60 end
+  for i = 1, nallies do
+    self.pending_blue[#self.pending_blue + 1] = { unit_type = ally_types[((i - 1) % #ally_types) + 1], at = 0.3 + (i - 1) * 0.35 }
+  end
+  self.respawns = {}
+  self.next_red_spawn = 0
+  self.next_blue_spawn = 0
+  self.player_url = nil
+  self.player_respawn_at = nil
+  self.match_over = false
+  self.message_until = 0
+
+  -- floor, crosshair, both bases
+  spawn(self, "#floor_factory", vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, -50), vmath.quat_rotation_z(math.rad(90)))
+  spawn(self, "#crosshair_factory", vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 50))
+  spawn(self, "#base_factory", vmath.vector3(map_data.bases.blue.x, map_data.bases.blue.y, -40), nil, { team = hash("blue") })
+  spawn(self, "#base_factory", vmath.vector3(map_data.bases.red.x, map_data.bases.red.y, -40), nil, { team = hash("red") })
+  -- central neutral capture point (on a walkable tile near the map centre)
+  local cp = world.nearest_floor_point(map_data.WIDTH / 2, map_data.HEIGHT / 2)
+  spawn(self, "#base_factory", vmath.vector3(cp.x, cp.y, -40), nil, { team = hash("neutral") })
+  -- keep the capture zone clear of walls (both visually and in the collision grid)
+  local cr = map_data.CAPTURE_RADIUS + map_data.TILE
+  local kept = {}
+  for _, w in ipairs(map_data.walls) do
+    local dx, dy = w.pos.x - cp.x, w.pos.y - cp.y
+    if dx * dx + dy * dy <= cr * cr then
+      local col, row = map_data.cell_of(w.pos.x, w.pos.y)
+      if map_data.wall_cells[row] then map_data.wall_cells[row][col] = nil end
+      if map_data.walkable[row] then map_data.walkable[row][col] = true end
+      table.insert(map_data.floor_cells, w.pos)
+    else
+      kept[#kept + 1] = w
+    end
+  end
+  map_data.walls = kept
+  self.central_cp = cp
+  world.central_cp = cp
+
+  -- walls, crates and car wrecks of the map grid (skip any inside the central
+  -- capture zone so the base stays reachable)
+  local cr = map_data.CAPTURE_RADIUS + map_data.TILE
+  for _, w in ipairs(map_data.walls) do
+    local dx, dy = w.pos.x - cp.x, w.pos.y - cp.y
+    if dx * dx + dy * dy > cr * cr then
+      spawn(self, "#wall_factory", vmath.vector3(w.pos.x, w.pos.y, 4), nil, { variant = hash(w.variant) })
+    end
+  end
+
+  -- pickups from the map grid
+  for _, it in ipairs(map_data.items) do
+    spawn(self, "#pickup_factory", vmath.vector3(it.pos.x, it.pos.y, -6), nil, { kind = hash(it.kind) })
+  end
+
+  -- player at the blue base
+  local p = map_data.bases.blue
+  spawn(self, "#player_factory", vmath.vector3(p.x, p.y, 2))
+
+  -- starting blue allies (do not consume reserves)
+  world.match.message = "MAP: " .. map_data.title
+  self.message_until = 3.0
+  msg.post("/camera", "map_changed")
+end
+
+function init(self)
+  math.randomseed(os.time())
+  world.manager_url = msg.url()
+  msg.post(".", "acquire_input_focus")
+  self.spawned = {}
+  self.blue_score = 0
+  self.red_score = 0
+  self.round = 1
+  self.wins_needed = 3
+  self.max_rounds = 5
+  self.next_round_at = nil
+  self.red_reserve_total = 20
+  self.blue_ally_target = 19
+  start_match(self, map_data.key)
+  world.match.running = not world.menu_open
+end
+
+function on_input(self, action_id, action)
+  if action.pressed and action_id then
+    local key = MAP_KEYS[action_id]
+    if key then
+      start_match(self, key)
+    end
+  end
+end
+
+function update(self, dt)
+  if world.menu_open then return end
+  local now = self.time + dt
+  self.time = now
+  world.match.time = now
+
+  if world.match.message ~= "" and self.message_until > 0 and now >= self.message_until then
+    world.match.message = ""
+  end
+
+  -- start the next round after a short break
+  if self.next_round_at and now >= self.next_round_at then
+    self.next_round_at = nil
+    self.round = self.round + 1
+    local next_key = map_data.next_map(map_data.key, 1)
+    start_match(self, next_key)
+    return
+  end
+
+  -- reactivate picked-up items
+  for i = #self.respawns, 1, -1 do
+    local r = self.respawns[i]
+    if now >= r.at then
+      msg.post(r.url, "activate")
+      table.remove(self.respawns, i)
+    end
+  end
+
+  -- blue ally spawn queue (initial spawn only, no respawn)
+  if now >= self.next_blue_spawn and #self.pending_blue > 0 then
+    for i = 1, #self.pending_blue do
+      local q = self.pending_blue[i]
+      if now >= q.at then
+        table.remove(self.pending_blue, i)
+        spawn_unit(self, q.unit_type, "blue", pick_spawn("blue", false), 1.0, 1.0)
+        self.next_blue_spawn = now + ALLY_SPAWN_DELAY
+        break
+      end
+    end
+  end
+
+  -- red wave spawn queue (outside the camera, limited concurrent count)
+  local red_alive = world.count_alive("red")
+  if now >= self.next_red_spawn and #self.pending_red > 0 and red_alive < MAX_RED_ALIVE then
+    local q = table.remove(self.pending_red, 1)
+    spawn_unit(self, q.unit_type, "red", pick_spawn("red", true), q.hp_scale, q.dmg_scale)
+    self.next_red_spawn = now + SPAWN_DELAY
+  end
+
+  if world.match.running and not self.match_over then
+    red_alive = world.count_alive("red")
+    local blue_alive = world.count_alive("blue")
+    -- round ends when one team is wiped out (all spawned + dead)
+    if #self.pending_red == 0 and red_alive == 0 then
+      end_match(self, "blue", "RED TEAM ELIMINATED")
+    elseif #self.pending_blue == 0 and blue_alive == 0 then
+      end_match(self, "red", "BLUE TEAM ELIMINATED")
+    end
+  end
+
+  world.match.wave = self.wave
+  world.match.red_reserve = self.red_reserve + #self.pending_red
+  world.match.blue_reserve = self.blue_reserve + #self.pending_blue
+end
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("player_spawned") then
+    self.player_url = message.url
+  elseif message_id == hash("unit_died") then
+    on_unit_died(self, message)
+  elseif message_id == hash("base_captured") then
+    if not self.match_over then
+      local why = (message.team == "blue") and "RED BASE CAPTURED" or "BLUE BASE CAPTURED"
+      end_match(self, message.team, why)
+    end
+  elseif message_id == hash("pickup_taken") then
+    self.respawns[#self.respawns + 1] = { at = self.time + PICKUP_RESPAWN_TIME, url = message.url }
+  elseif message_id == hash("menu_start") then
+    self.red_reserve_total = message.bots or self.red_reserve_total or 20
+    -- blue team has one less bot because the player is the 20th member
+    self.blue_ally_target = (self.red_reserve_total or 20) - 1
+    if self.blue_ally_target < 1 then self.blue_ally_target = 1 end
+    self.wins_needed = message.rounds or self.wins_needed or 3
+    if message.sensitivity then world.mouse_sensitivity = message.sensitivity end
+    self.max_rounds = self.wins_needed * 2 - 1
+    -- fresh match: reset score and round counter
+    self.blue_score = 0
+    self.red_score = 0
+    self.round = 1
+    start_match(self, message.map or map_data.key)
+    world.match.running = not world.menu_open
+  end
+end

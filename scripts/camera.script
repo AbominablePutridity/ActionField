@@ -1,0 +1,134 @@
+-- Camera follow + HUD labels. The camera stays axis-aligned, clamps to the
+-- arena and looks slightly toward the mouse. Labels are children of the
+-- camera game object, so they stay on screen.
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+
+local VIEW_W, VIEW_H = 1280, 720
+local HALF_W, HALF_H = VIEW_W / 2, VIEW_H / 2
+local FOLLOW_LERP = 8.0
+local LOOK_AHEAD = 0.12
+
+local function clamp_cam(x, y)
+  local minx, maxx = HALF_W, map_data.WIDTH - HALF_W
+  local miny, maxy = HALF_H, map_data.HEIGHT - HALF_H
+  return math.max(minx, math.min(maxx, x)), math.max(miny, math.min(maxy, y))
+end
+
+function init(self)
+  msg.post(".", "acquire_input_focus")
+  self.pos = vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 0)
+  self.snapped = false
+  world.cam_pos = self.pos
+end
+
+function on_input(self, action_id, action)
+  if action.x and action.y then
+    world.mouse.x = action.x
+    world.mouse.y = action.y
+  end
+end
+
+local update_hud
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("map_changed") then
+    -- jump to the player of the new map on the next frame
+    self.snapped = false
+  end
+end
+
+function update(self, dt)
+  local player = world.get_player()
+  local follow = player
+  if not (player and player.alive) then
+    -- spectate: follow an alive teammate, else stay put
+    for _, u in pairs(world.units) do
+      if u.alive and u.team == "blue" then follow = u; break end
+    end
+  end
+  local target_x, target_y = self.pos.x, self.pos.y
+  if follow then
+    target_x = follow.pos.x + (world.mouse.x - HALF_W) * LOOK_AHEAD
+    target_y = follow.pos.y + (world.mouse.y - HALF_H) * LOOK_AHEAD
+  end
+  local tx, ty = clamp_cam(target_x, target_y)
+  if not self.snapped and player then
+    self.snapped = true
+    self.pos.x, self.pos.y = tx, ty
+  else
+    local k = math.min(1, dt * FOLLOW_LERP)
+    self.pos.x = self.pos.x + (tx - self.pos.x) * k
+    self.pos.y = self.pos.y + (ty - self.pos.y) * k
+  end
+  go.set_position(vmath.vector3(self.pos.x, self.pos.y, 0))
+  world.cam_pos = self.pos
+
+  -- convert the mouse position to world coordinates (zoom 1, no rotation)
+  world.mouse.world = vmath.vector3(
+    self.pos.x + (world.mouse.x - HALF_W) * (world.mouse_sensitivity or 1.0),
+    self.pos.y + (world.mouse.y - HALF_H) * (world.mouse_sensitivity or 1.0), 0)
+
+  update_hud(self)
+end
+
+function update_hud(self)
+  local h = world.hud
+  local m = world.match
+
+  local hp_text = string.format("HP %d/%d   ARMOR %d", h.hp, h.max_hp, h.armor)
+  if h.helmet then hp_text = hp_text .. "   HELMET" end
+  if not h.alive then hp_text = hp_text .. "   DOWN - SPECTATING" end
+  label.set_text("#label_hp", hp_text)
+
+  local w_text
+  if h.charging then
+    -- sniper charge: the cone narrows to 100% and then widens again
+    local pct = math.min(100, math.floor(h.charge * 100))
+    w_text = string.format("%s   CHARGE %d%%", h.weapon, pct)
+    if h.charge_perfect then
+      w_text = w_text .. "   RELEASE!"
+    elseif h.charge > 1.25 then
+      w_text = w_text .. "   OVERCHARGE"
+    end
+  elseif h.mag > 0 then
+    w_text = string.format("%s   %d / %d", h.weapon, h.ammo, h.reserve)
+  else
+    w_text = h.weapon
+  end
+  if h.reloading then
+    w_text = w_text .. string.format("   RELOADING %d%%", math.floor(h.reload_frac * 100))
+  end
+  label.set_text("#label_weapon", w_text)
+
+  label.set_text("#label_status", string.format(
+    "MAP %s   |   WAVE %d   |   RED LEFT %d   |   BLUE RES %d   |   SCORE BLUE %d - %d RED   |   ROUND %d/%d",
+    map_data.title, m.wave, world.count_alive("red") + m.red_reserve, m.blue_reserve,
+    m.blue_score or 0, m.red_score or 0, m.round or 1, m.max_rounds or 5))
+
+  local bs = world.base_state
+  local cap_text = string.format("BLUE BASE %d%%   |   RED BASE %d%%   |   CENTER %d%% (%s)",
+    math.floor(bs.blue.progress * 100 + 0.5), math.floor(bs.red.progress * 100 + 0.5),
+    math.floor((bs.neutral.progress or 0) * 100 + 0.5), bs.neutral.team or "-")
+  if bs.blue.contested then cap_text = cap_text .. "   |   BLUE BASE CONTESTED" end
+  if bs.red.contested then cap_text = cap_text .. "   |   RED BASE CONTESTED" end
+  if bs.neutral.contested then cap_text = cap_text .. "   |   CENTER CONTESTED" end
+  label.set_text("#label_cap", cap_text)
+
+  if m.final then
+    label.set_text("#label_banner", m.message or "")
+  elseif m.winner then
+    local banner
+    if m.winner == "blue" then
+      banner = "VICTORY  -  " .. m.reason
+    else
+      banner = "DEFEAT  -  " .. m.reason
+    end
+    if m.message and m.message ~= "" then
+      banner = banner .. "  |  " .. m.message
+    end
+    label.set_text("#label_banner", banner)
+  else
+    label.set_text("#label_banner", m.message or "")
+  end
+end

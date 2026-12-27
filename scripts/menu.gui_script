@@ -1,0 +1,90 @@
+local world = require("scripts.world")
+
+local function set_text(id, txt)
+  gui.set_text(gui.get_node(id), txt)
+end
+
+local function refresh(self)
+  set_text("bots_value", tostring(self.bots))
+  set_text("allies_value", tostring(self.allies))
+  set_text("sens_value", string.format("%.2f", self.sens))
+  set_text("rounds_value", tostring(self.rounds))
+  -- highlight selected map
+  local cols = { map_factory = vmath.vector4(1,1,1,1), map_desert = vmath.vector4(1,1,1,1), map_maya = vmath.vector4(1,1,1,1) }
+  local keymap = { factory = "map_factory", desert = "map_desert", maya = "map_maya" }
+  local sel = keymap[self.selected_map]
+  if sel then cols[sel] = vmath.vector4(0.4, 1.0, 0.5, 1) end
+  for id, c in pairs(cols) do
+    gui.set_color(gui.get_node(id), c)
+  end
+end
+
+local function set_open(self, open)
+  world.menu_open = open
+  gui.set_enabled(gui.get_node("panel"), open)
+  if open then
+    msg.post(".", "acquire_input_focus")
+  end
+end
+
+function init(self)
+  msg.post(".", "acquire_input_focus")
+  self.selected_map = (world.menu_settings and world.menu_settings.map) or "factory"
+  self.bots = (world.menu_settings and world.menu_settings.bots) or 20
+  self.allies = (world.menu_settings and world.menu_settings.allies) or 3
+  self.sens = (world.menu_settings and world.menu_settings.sensitivity) or 1.0
+  self.rounds = (world.menu_settings and world.menu_settings.rounds) or 3
+  refresh(self)
+  set_open(self, world.menu_open or false)
+end
+
+function on_input(self, action_id, action)
+  if action_id == hash("menu_toggle") and action.pressed then
+    set_open(self, not world.menu_open)
+    return true
+  end
+  if not world.menu_open then return false end
+  if action.x and action.y then
+    -- keep mouse coords updated for game behind? gui uses action coords
+  end
+  if action_id == hash("menu_click") and action.pressed then
+    local function hit(id)
+      return gui.pick_node(gui.get_node(id), action.x, action.y)
+    end
+    if hit("map_factory") then self.selected_map = "factory"; refresh(self); return true end
+    if hit("map_desert") then self.selected_map = "desert"; refresh(self); return true end
+    if hit("map_maya") then self.selected_map = "maya"; refresh(self); return true end
+    if hit("bots_minus") then
+      self.bots = math.max(5, self.bots - 5); refresh(self); return true
+    end
+    if hit("bots_plus") then
+      self.bots = math.min(40, self.bots + 5); refresh(self); return true
+    end
+    if hit("allies_minus") then
+      self.allies = math.max(1, self.allies - 1); refresh(self); return true
+    end
+    if hit("allies_plus") then
+      self.allies = math.min(6, self.allies + 1); refresh(self); return true
+    end
+    if hit("sens_minus") then
+      self.sens = math.max(0.5, self.sens - 0.25); refresh(self); return true
+    end
+    if hit("sens_plus") then
+      self.sens = math.min(2.0, self.sens + 0.25); refresh(self); return true
+    end
+    if hit("rounds_minus") then
+      self.rounds = math.max(1, self.rounds - 1); refresh(self); return true
+    end
+    if hit("rounds_plus") then
+      self.rounds = math.min(5, self.rounds + 1); refresh(self); return true
+    end
+    if hit("start_button") then
+      world.menu_settings = { map = self.selected_map, bots = self.bots, allies = self.allies, sensitivity = self.sens, rounds = self.rounds }
+      world.mouse_sensitivity = self.sens
+      msg.post("main:/manager", "menu_start", { map = self.selected_map, bots = self.bots, allies = self.allies, rounds = self.rounds, sensitivity = self.sens })
+      set_open(self, false)
+      return true
+    end
+  end
+  return false
+end

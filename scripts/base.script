@@ -1,0 +1,115 @@
+-- Team base / capture point. The enemy team captures an owned base by standing
+-- inside CAPTURE_RADIUS without any defender inside. A neutral (central) base
+-- can be captured by either team: hold it ~30 s with at least one member of
+-- that team present while no enemy is inside. A contested zone does not advance;
+-- an empty zone slowly loses progress.
+go.property("team", hash("red"))
+
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+
+local CAPTURE_TIME_OWNED = 11.0
+local CAPTURE_TIME_NEUTRAL = 30.0
+local DECAY_RATE = 0.5
+local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red", [hash("neutral")] = "neutral" }
+
+local function set_tint(self, r, g, b, a)
+  go.set("#sprite", "tint", vmath.vector4(r, g, b, a))
+end
+
+function init(self)
+  self.pos = go.get_position()
+  self.team_name = TEAM_NAME[self.team] or "red"
+  self.neutral = (self.team_name == "neutral")
+  if not self.neutral then
+    world.bases[self.team_name] = vmath.vector3(self.pos.x, self.pos.y, 0)
+  end
+  self.enemy_team = (self.team_name == "red") and "blue" or "red"
+  self.progress = 0
+  self.capture_team = nil
+  self.done = false
+  self.state = { progress = 0, contested = false, team = nil }
+  world.base_state[self.team_name] = self.state
+  if self.neutral then
+    world.base_state.neutral = self.state
+    sprite.play_flipbook("#sprite", hash("base_blue"))
+    set_tint(self, 0.7, 0.7, 0.7, 0.9)
+  else
+    sprite.play_flipbook("#sprite", hash("base_" .. self.team_name))
+    set_tint(self, 1, 1, 1, 0.9)
+  end
+end
+
+function update(self, dt)
+  if self.done then return end
+  local radius = map_data.CAPTURE_RADIUS
+  local blue_att = world.count_near("blue", self.pos, radius)
+  local red_att = world.count_near("red", self.pos, radius)
+  local contested = blue_att > 0 and red_att > 0
+  local capture_time = self.neutral and CAPTURE_TIME_NEUTRAL or CAPTURE_TIME_OWNED
+
+  if world.match.running and not world.menu_open then
+    if self.neutral then
+      if blue_att > 0 and red_att == 0 then
+        if self.capture_team ~= "blue" then
+          self.capture_team = "blue"
+          self.progress = 0
+        end
+        self.progress = math.min(1.0, self.progress + dt / capture_time)
+      elseif red_att > 0 and blue_att == 0 then
+        if self.capture_team ~= "red" then
+          self.capture_team = "red"
+          self.progress = 0
+        end
+        self.progress = math.min(1.0, self.progress + dt / capture_time)
+      elseif contested then
+        -- contested: no progress
+      else
+        self.progress = math.max(0.0, self.progress - dt * DECAY_RATE)
+        if self.progress <= 0 then self.capture_team = nil end
+      end
+    else
+      local attackers = world.count_near(self.enemy_team, self.pos, radius)
+      local defenders = world.count_near(self.team_name, self.pos, radius)
+      contested = attackers > 0 and defenders > 0
+      if attackers > 0 and defenders == 0 then
+        self.progress = math.min(1.0, self.progress + dt / capture_time)
+        self.capture_team = self.enemy_team
+      elseif attackers == 0 then
+        self.progress = math.max(0.0, self.progress - dt * DECAY_RATE)
+        if self.progress <= 0 then self.capture_team = nil end
+      end
+    end
+  end
+
+  self.state.progress = self.progress
+  self.state.contested = contested
+  self.state.team = self.capture_team
+
+  -- pulse tint
+  local pulse = 0.5 + 0.5 * math.sin(world.match.time * 6)
+  if self.neutral then
+    if contested then
+      set_tint(self, 1.0, 0.85, 0.4, 0.9 + 0.1 * pulse)
+    elseif self.capture_team == "blue" then
+      set_tint(self, 0.4, 0.6, 1.0, 0.9 + 0.1 * pulse)
+    elseif self.capture_team == "red" then
+      set_tint(self, 1.0, 0.4, 0.4, 0.9 + 0.1 * pulse)
+    else
+      set_tint(self, 0.7, 0.7, 0.7, 0.85 + 0.15 * pulse)
+    end
+  else
+    if contested then
+      set_tint(self, 1.0, 0.85, 0.4, 0.9 + 0.1 * pulse)
+    elseif blue_att > 0 or red_att > 0 then
+      set_tint(self, 1.0, 0.6 + 0.4 * pulse, 0.6 + 0.4 * pulse, 1)
+    else
+      set_tint(self, 1, 1, 1, 0.85 + 0.15 * pulse)
+    end
+  end
+
+  if self.progress >= 1.0 and world.match.running and self.capture_team then
+    self.done = true
+    msg.post(world.manager_url, "base_captured", { team = self.capture_team, base = self.team_name })
+  end
+end

@@ -1,0 +1,92 @@
+key_trigger {
+  input: KEY_W
+  action: "up"
+}
+key_trigger {
+  input: KEY_S
+  action: "down"
+}
+key_trigger {
+  input: KEY_A
+  action: "left"
+}
+key_trigger {
+  input: KEY_D
+  action: "right"
+}
+key_trigger {
+  input: KEY_R
+  action: "reload"
+}
+key_trigger {
+  input: KEY_1
+  action: "slot_1"
+}
+key_trigger {
+  input: KEY_2
+  action: "slot_2"
+}
+key_trigger {
+  input: KEY_3
+  action: "slot_3"
+}
+key_trigger {
+  input: KEY_4
+  action: "slot_4"
+}
+key_trigger {
+  input: KEY_5
+  action: "slot_5"
+}
+key_trigger {
+  input: KEY_6
+  action: "slot_6"
+}
+key_trigger {
+  input: KEY_7
+  action: "slot_7"
+}
+key_trigger {
+  input: KEY_8
+  action: "slot_8"
+}
+key_trigger {
+  input: KEY_9
+  action: "slot_9"
+}
+key_trigger {
+  input: KEY_0
+  action: "slot_10"
+}
+key_trigger {
+  input: KEY_F1
+  action: "map_1"
+}
+key_trigger {
+  input: KEY_F2
+  action: "map_2"
+}
+key_trigger {
+  input: KEY_F3
+  action: "map_3"
+}
+key_trigger {
+  input: KEY_ESC
+  action: "menu_toggle"
+}
+mouse_trigger {
+  input: MOUSE_BUTTON_1
+  action: "menu_click"
+}
+mouse_trigger {
+  input: MOUSE_BUTTON_1
+  action: "shoot"
+}
+mouse_trigger {
+  input: MOUSE_WHEEL_UP
+  action: "weapon_prev"
+}
+mouse_trigger {
+  input: MOUSE_WHEEL_DOWN
+  action: "weapon_next"
+}

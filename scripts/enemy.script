@@ -1,0 +1,648 @@
+-- AI unit for both teams: runners (SMG), tanks (machine gun) and shooters (rifle).
+-- Every bot is a full soldier:
+--  * it has a view cone (fov) and a view range; an enemy is visible only when
+--    it is inside the cone (or very close) and no wall blocks the line of sight;
+--  * when a shot comes from outside the cone, the bot turns to the shooter right
+--    away and sweeps its view left and right (new view angles);
+--  * when no enemy is visible, it searches the map (last seen spot, shot origin,
+--    random points, the enemy base) and sweeps its view while walking;
+--  * in combat it plays from cover: finds a spot behind a wall, hides, peeks out
+--    (only for the time it takes to fire a burst), hides again;
+--  * without cover it counter-strafes (changes direction often and on every hit)
+--    and dodges incoming bullets (world.dodge_dir);
+--  * it fires its weapon with spread, recoil build-up and physical kickback.
+go.property("team", hash("red"))
+go.property("unit_type", hash("runner"))
+go.property("hp_scale", 1.0)
+go.property("dmg_scale", 1.0)
+
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+local enemy_data = require("scripts.enemy_data")
+local weapon_data = require("scripts.weapon_data")
+local weapon_system = require("scripts.weapon_system")
+
+local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
+local UNIT_NAME = {
+  [hash("runner")] = "runner",
+  [hash("tank")] = "tank",
+  [hash("shooter")] = "shooter",
+}
+
+local PERCEIVE_DT = 0.1
+local CLOSE_SENSE = 72                 -- an enemy this close is noticed even behind the back
+local COVER_THINK_DT = 1.1
+local HIDE_TIME_MIN, HIDE_TIME_MAX = 0.6, 1.3
+local PEEK_TIME_MIN, PEEK_TIME_MAX = 1.0, 1.7
+local SCAN_SWING = 0.85                -- radians to each side while scanning
+local AIM_TOLERANCE = math.rad(14)
+
+local function set_tint(self, r, g, b, a)
+  go.set("#sprite", "tint", vmath.vector4(r, g, b, a))
+  go.set("#weapon_sprite", "tint", vmath.vector4(1, 1, 1, a))
+end
+
+local function turn_toward(self, want, speed, dt)
+  local diff = world.angle_diff(want, self.angle)
+  local step = speed * dt
+  if diff > step then
+    self.angle = self.angle + step
+  elseif diff < -step then
+    self.angle = self.angle - step
+  else
+    self.angle = want
+  end
+end
+
+-- Sees the nearest enemy inside the view cone with a clear line of sight.
+local function perceive(self, pos)
+  local cfg = self.cfg
+  local range2 = cfg.view_range * cfg.view_range
+  local cos_half = math.cos(self.fov_half)
+  local ax, ay = math.cos(self.angle), math.sin(self.angle)
+  local best, best_d = nil, nil
+  for _, u in pairs(world.units) do
+    if u.alive and u.team ~= self.team_name and u.id ~= self.unit_id then
+      local dx, dy = u.pos.x - pos.x, u.pos.y - pos.y
+      local d2 = dx * dx + dy * dy
+      if d2 <= range2 then
+        local d = math.sqrt(d2)
+        local visible = d <= CLOSE_SENSE
+        if not visible then
+          local dot = (dx * ax + dy * ay) / math.max(d, 0.001)
+          visible = dot >= cos_half
+        end
+        if visible and world.line_of_sight(pos, u.pos) then
+          if not best or d < best_d then
+            best, best_d = u, d
+          end
+        end
+      end
+    end
+  end
+  return best, best_d
+end
+
+local function bot_fire(self, now, pos, target)
+  local cfg, gun = self.cfg, self.gun
+  local spread = weapon_system.current_spread(self.recoil_state, gun, now)
+  local half = math.rad(spread + cfg.aim_error) * 0.5
+  local base = math.atan2(target.pos.y - pos.y, target.pos.x - pos.x)
+  local ang = base + (math.random() * 2 - 1) * half
+  local muzzle = weapon_system.muzzle_position(pos, self.angle,
+    { muzzle_x = cfg.muzzle_x, muzzle_y = cfg.muzzle_y })
+  factory.create("#bullet_factory", vmath.vector3(muzzle.x, muzzle.y, 0.5),
+    vmath.quat_rotation_z(ang), {
+      team = self.team, damage = gun.damage * cfg.dmg_scale * self.dmg_scale,
+      speed = gun.bullet_speed * 0.92, kind = hash("bullet"), scale = 0.9,
+    })
+  factory.create("#fx_factory", vmath.vector3(muzzle.x, muzzle.y, 3),
+    vmath.quat_rotation_z(self.angle), { anim = hash("muzzle_flash"), scale = 0.9 })
+
+  self.ammo = self.ammo - 1
+  self.next_shot = now + gun.fire_rate * cfg.fire_delay
+  weapon_system.add_recoil(self.recoil_state, gun, now)
+
+  -- physical recoil: the shooter is pushed back a little (walls stop the push)
+  local kick = gun.recoil_kick or 0
+  if kick > 0 then
+    local np = world.move_unit(pos, -math.cos(self.angle) * kick, -math.sin(self.angle) * kick, cfg.radius)
+    if np.x ~= pos.x or np.y ~= pos.y then
+      go.set_position(vmath.vector3(np.x, np.y, pos.z))
+      local unit = world.units[self.unit_id]
+      if unit then unit.pos = vmath.vector3(np.x, np.y, 0) end
+    end
+  end
+
+  self.burst_left = self.burst_left - 1
+  if self.burst_left <= 0 then
+    self.burst_left = math.random(cfg.burst_min, cfg.burst_max)
+    self.burst_cd = now + 0.45 + math.random() * 0.65
+  end
+  if self.ammo <= 0 then
+    self.ammo = gun.mag_size
+    self.reload_until = now + gun.reload_time
+  end
+end
+
+local function reset_combat_path(self)
+  self.combat_path = nil
+  self.combat_path_idx = 1
+  self.combat_path_goal = nil
+end
+
+local function combat_waypoint(self, pos, goal)
+  if not goal then return nil end
+  local gkey = goal.x .. "," .. goal.y
+  if self.combat_path_goal ~= gkey or not self.combat_path then
+    self.combat_path = map_data.find_path(pos.x, pos.y, goal.x, goal.y)
+    self.combat_path_idx = 1
+    self.combat_path_goal = gkey
+  end
+  if self.combat_path and #self.combat_path > 0 then
+    if self.combat_path_idx > #self.combat_path then
+      reset_combat_path(self)
+      return goal
+    end
+    local wp = self.combat_path[self.combat_path_idx]
+    local dx, dy = wp.x - pos.x, wp.y - pos.y
+    if dx * dx + dy * dy < 30 * 30 then
+      self.combat_path_idx = self.combat_path_idx + 1
+      if self.combat_path_idx <= #self.combat_path then
+        wp = self.combat_path[self.combat_path_idx]
+      else
+        reset_combat_path(self)
+        return goal
+      end
+    end
+    return wp
+  end
+  return goal
+end
+
+function init(self)
+  self.team_name = TEAM_NAME[self.team] or "red"
+  self.type_name = UNIT_NAME[self.unit_type] or "runner"
+  self.cfg = enemy_data.types[self.type_name] or enemy_data.types.runner
+  self.gun = weapon_data.weapons[self.cfg.weapon] or weapon_data.weapons.rifle
+  self.max_hp = self.cfg.hp * self.hp_scale
+  self.hp = self.max_hp
+  self.alive = true
+  self.time = 0
+
+  self.angle = (self.team_name == "red") and math.pi or 0
+  self.fov_half = math.rad(self.cfg.fov) * 0.5
+  self.flash_until = 0
+
+  -- weapon state
+  self.ammo = self.gun.mag_size
+  self.reload_until = 0
+  self.next_shot = 0
+  self.burst_left = math.random(self.cfg.burst_min, self.cfg.burst_max)
+  self.burst_cd = 0.4 + math.random() * 0.6
+  self.recoil_state = { recoil = 0, recoil_time = 0 }
+
+  -- perception
+  self.target = nil
+  self.last_seen = nil
+  self.last_seen_time = -999
+  self.acquired_at = 0
+  self.perceive_at = 0
+
+  -- search / investigate
+  self.investigate = nil
+  self.investigate_until = 0
+  self.roam = nil
+  self.roam_until = 0
+  self.path = nil
+  self.path_idx = 1
+  self.path_goal = nil
+  self.force_look = nil
+  self.force_look_until = 0
+  self.scan_until = 0
+  self.scan_start = 0
+  self.scan_base = self.angle
+  self.search_angle = nil
+
+  -- cover play
+  self.cover = nil
+  self.combat_path = nil
+  self.combat_path_idx = 1
+  self.combat_path_goal = nil
+  self.cover_threat = nil
+  self.cover_check_at = 0
+  self.peek_point = nil
+  self.peeking = false
+  self.peek_until = 0
+  self.peek_at = 0
+
+  -- strafe / dodge / avoidance
+  self.strafe_dir = (math.random() < 0.5) and -1 or 1
+  self.strafe_switch = 0.7 + math.random() * 0.9
+  self.dodge_until = 0
+  self.dodge_dx, self.dodge_dy = 0, 0
+  self.avoid_until = 0
+  self.avoid_dx, self.avoid_dy = 0, 0
+
+  local pos = go.get_position()
+  self.url = msg.url()
+  self.unit_id = world.add_unit({
+    url = self.url, team = self.team_name, kind = self.type_name, is_player = false,
+    alive = true, pos = vmath.vector3(pos.x, pos.y, 0), radius = self.cfg.radius,
+  })
+
+  local s = self.cfg.scale
+  go.set("#sprite", "scale", vmath.vector3(s, s, 1))
+  local prefix = (self.team_name == "red") and "enemy_" or "ally_"
+  sprite.play_flipbook("#sprite", hash(prefix .. self.type_name .. "_walk"))
+  sprite.play_flipbook("#weapon_sprite", hash(self.gun.sprite))
+  go.set_rotation(vmath.quat_rotation_z(self.angle))
+  set_tint(self, 1, 1, 1, 1)
+end
+
+local function die(self)
+  self.alive = false
+  local pos = go.get_position()
+  local unit = world.units[self.unit_id]
+  if unit then unit.alive = false end
+  world.remove_unit(self.unit_id)
+  factory.create("#fx_factory", vmath.vector3(pos.x, pos.y, 3), vmath.quat_rotation_z(0),
+    { anim = hash("hit_spark"), scale = 1.3 })
+  msg.post(world.manager_url, "unit_died", { team = self.team_name, kind = self.type_name })
+  go.delete()
+end
+
+function update(self, dt)
+  if not self.alive then return end
+  dt = math.min(dt, 0.05)
+  self.time = self.time + dt
+  local now = self.time
+
+  -- hit flash lasts 0.1 s (set in take_damage)
+  if self.flash_until > 0 and now >= self.flash_until then
+    self.flash_until = 0
+    set_tint(self, 1, 1, 1, 1)
+  end
+
+  local pos = go.get_position()
+  local unit = world.units[self.unit_id]
+  if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+
+  if not world.match.running or world.menu_open then
+    go.set_rotation(vmath.quat_rotation_z(self.angle))
+    return
+  end
+
+  local cfg = self.cfg
+  if self.target and not self.target.alive then self.target = nil end
+
+  -- ---------------------------------------------------------------- perception
+  if now >= self.perceive_at then
+    self.perceive_at = now + PERCEIVE_DT
+    local seen, seen_dist = perceive(self, pos)
+    if seen then
+      if not self.target then self.acquired_at = now end
+      self.target = seen
+      self.target_dist = seen_dist
+      self.last_seen = vmath.vector3(seen.pos.x, seen.pos.y, 0)
+      self.last_seen_time = now
+      self.investigate = nil
+      self.investigate_until = 0
+      self.scan_until = 0
+    elseif self.target and (now - self.last_seen_time) > 0.35 then
+      -- lost sight: remember where the enemy was and go looking there
+      self.target = nil
+      if self.last_seen then
+        self.investigate = vmath.vector3(self.last_seen.x, self.last_seen.y, 0)
+        self.investigate_until = now + 7.0
+        self.path = nil
+        self.path_goal = nil
+        reset_combat_path(self)
+        self.scan_base = math.atan2(self.last_seen.y - pos.y, self.last_seen.x - pos.x)
+        self.scan_start = now
+        self.scan_until = now + 1.3
+      end
+    end
+  end
+
+  local has_target = self.target ~= nil and (now - self.last_seen_time) <= 0.45
+  local vx, vy = 0, 0
+  local speed = cfg.speed
+  self.search_angle = nil
+
+  if has_target then
+    local tpos = self.target.pos
+    local dx, dy = tpos.x - pos.x, tpos.y - pos.y
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist < 1 then dist = 1 end
+    local nx, ny = dx / dist, dy / dist
+
+    -- cover decision (re-thought every COVER_THINK_DT seconds or after a hit)
+    if now >= self.cover_check_at then
+      self.cover_check_at = now + COVER_THINK_DT
+      local ct = self.cover_threat
+      local need_new = (not self.cover) or (not ct)
+        or ((ct.x - tpos.x) ^ 2 + (ct.y - tpos.y) ^ 2 > 150 * 150)
+        or ((self.cover.x - pos.x) ^ 2 + (self.cover.y - pos.y) ^ 2 > 420 * 420)
+      if need_new then
+        local c = world.find_cover(pos, tpos, 360, cfg.radius)
+        if c then
+          self.cover = c
+          self.cover_threat = vmath.vector3(tpos.x, tpos.y, 0)
+          self.peek_point = world.find_peek(c, tpos, cfg.radius)
+          self.peeking = false
+          self.peek_at = now + 0.1 + math.random() * 0.3
+          reset_combat_path(self)
+        else
+          self.cover = nil
+          self.cover_threat = nil
+          self.peek_point = nil
+          self.peeking = false
+          reset_combat_path(self)
+        end
+      end
+    end
+
+    if self.cover then
+      -- play from cover: hide -> peek out -> fire -> hide again
+      local cdx, cdy = self.cover.x - pos.x, self.cover.y - pos.y
+      local at_cover = (cdx * cdx + cdy * cdy) < 26 * 26
+      if now >= self.peek_at then
+        if not self.peeking then
+          self.peeking = true
+          self.peek_until = now + PEEK_TIME_MIN + math.random() * (PEEK_TIME_MAX - PEEK_TIME_MIN)
+          if not self.peek_point then
+            self.peek_point = world.find_peek(self.cover, tpos, cfg.radius)
+          end
+        end
+        if now < self.peek_until then
+          local pp = self.peek_point
+          if pp then
+            local wp = combat_waypoint(self, pos, pp)
+            if wp then
+              local pdx, pdy = wp.x - pos.x, wp.y - pos.y
+              if pdx * pdx + pdy * pdy > 20 * 20 then
+                vx, vy = pdx, pdy
+              end
+            end
+          end
+        else
+          self.peeking = false
+          self.peek_at = now + HIDE_TIME_MIN + math.random() * (HIDE_TIME_MAX - HIDE_TIME_MIN)
+          self.peek_point = world.find_peek(self.cover, tpos, cfg.radius)
+          reset_combat_path(self)
+          if not at_cover then
+            local wp = combat_waypoint(self, pos, self.cover)
+            if wp then
+              vx, vy = wp.x - pos.x, wp.y - pos.y
+            else
+              vx, vy = cdx, cdy
+            end
+          end
+        end
+      else
+        if not at_cover then
+          local wp = combat_waypoint(self, pos, self.cover)
+          if wp then
+            vx, vy = wp.x - pos.x, wp.y - pos.y
+          else
+            vx, vy = cdx, cdy
+          end
+        end
+      end
+    else
+      -- open ground: counter-strafe around the enemy, keep the preferred distance
+      self.strafe_switch = self.strafe_switch - dt
+      if self.strafe_switch <= 0 then
+        self.strafe_switch = 0.55 + math.random() * 0.75
+        self.strafe_dir = -self.strafe_dir
+      end
+      local perp_x, perp_y = -ny * self.strafe_dir, nx * self.strafe_dir
+      local radial = 0
+      if dist > cfg.keep_distance + 70 then
+        radial = 1
+      elseif dist < cfg.keep_distance - 70 then
+        radial = -1
+      elseif dist < 140 then
+        radial = -0.9
+      end
+      vx = perp_x + nx * radial * 0.8
+      vy = perp_y + ny * radial * 0.8
+      speed = cfg.speed * 0.82
+    end
+  else
+    -- ------------------------------------------------------------------ search
+    local enemy_team = (self.team_name == "red") and "blue" or "red"
+    local base = world.bases[enemy_team]
+    local goal = nil
+    -- aggressive response: if the enemy team is capturing the central base,
+    -- push toward the centre to stop the capture (and chase capturers)
+    local center_state = (world.base_state and world.base_state.neutral) or {}
+    local center_threat = (center_state.team ~= nil and center_state.team == enemy_team)
+      or (center_state.team == nil and center_state.progress and center_state.progress > 0 and center_state.team ~= self.team_name)
+    -- simpler: threat when capture_team is the enemy team
+    center_threat = (center_state.team == enemy_team)
+    if center_threat and world.central_cp then
+      goal = world.central_cp
+      self.investigate = nil
+      self.investigate_until = 0
+      self.roam = nil
+      self.roam_until = 0
+      self.path = nil
+      self.path_goal = nil
+      reset_combat_path(self)
+      speed = cfg.speed * 1.15
+    elseif self.investigate and now < self.investigate_until then
+      goal = self.investigate
+    elseif world.count_alive(enemy_team) == 0 and base then
+      goal = base
+    else
+      if (not self.roam) or now >= self.roam_until
+        or ((self.roam.x - pos.x) ^ 2 + (self.roam.y - pos.y) ^ 2 < 42 * 42) then
+        if base and math.random() < 0.3 then
+          self.roam = world.nearest_floor_point(base.x + math.random(-260, 260), base.y + math.random(-260, 260)) or base
+        else
+          self.roam = world.random_floor_point(pos, 280)
+        end
+        self.roam_until = now + 7.0 + math.random() * 4.0
+      end
+      goal = self.roam
+    end
+    speed = cfg.speed * 0.9
+
+    if goal then
+      -- recompute the path when the goal changes
+      local gkey = goal.x .. "," .. goal.y
+      if self.path_goal ~= gkey or not self.path then
+        self.path = map_data.find_path(pos.x, pos.y, goal.x, goal.y)
+        self.path_idx = 1
+        self.path_goal = gkey
+      end
+      local waypoint = goal
+      if self.path and #self.path > 0 then
+        if self.path_idx > #self.path then
+          self.path = nil
+          self.path_idx = 1
+        else
+          waypoint = self.path[self.path_idx]
+        end
+      end
+      local gdx, gdy = waypoint.x - pos.x, waypoint.y - pos.y
+      local gd = math.sqrt(gdx * gdx + gdy * gdy)
+      if gd < 30 then
+        if self.path and #self.path > 0 and self.path_idx <= #self.path then
+          self.path_idx = self.path_idx + 1
+          if self.path_idx <= #self.path then
+            local nw = self.path[self.path_idx]
+            gdx, gdy = nw.x - pos.x, nw.y - pos.y
+            gd = math.sqrt(gdx * gdx + gdy * gdy)
+          end
+        end
+      end
+      -- check arrival at the final goal
+      local fgdx, fgdy = goal.x - pos.x, goal.y - pos.y
+      local fgd = math.sqrt(fgdx * fgdx + fgdy * fgdy)
+      if fgd < 46 then
+        if goal == self.investigate then
+          self.investigate = nil
+          self.investigate_until = 0
+          self.path = nil
+          self.path_goal = nil
+          -- arrived: sweep the view left and right to find the shooter
+          self.scan_base = self.angle
+          self.scan_start = now
+          self.scan_until = now + 2.0
+        elseif goal == self.roam then
+          self.roam = nil
+          self.path = nil
+          self.path_goal = nil
+        end
+      elseif gd >= 1 then
+        if now < self.avoid_until then
+          vx, vy = self.avoid_dx, self.avoid_dy
+        else
+          vx, vy = gdx / gd, gdy / gd
+        end
+      end
+    end
+    if vx ~= 0 or vy ~= 0 then
+      self.search_angle = math.atan2(vy, vx)
+    end
+  end
+
+  -- ---------------------------------------------------------------- dodge bullets
+  local ddx, ddy = world.dodge_dir(pos, self.team_name, cfg.radius)
+  if ddx then
+    self.dodge_dx, self.dodge_dy = ddx, ddy
+    self.dodge_until = now + 0.22
+    self.strafe_dir = -self.strafe_dir
+    self.strafe_switch = 0.45 + math.random() * 0.5
+  end
+  if now < self.dodge_until then
+    vx, vy = self.dodge_dx, self.dodge_dy
+    speed = cfg.speed * 1.3
+    self.peeking = false
+  end
+
+  -- ---------------------------------------------------------------- move
+  local moved = false
+  if vx ~= 0 or vy ~= 0 then
+    local len = math.sqrt(vx * vx + vy * vy)
+    local step = speed * dt
+    local np = world.move_unit(pos, vx / len * step, vy / len * step, cfg.radius)
+    moved = (np.x ~= pos.x or np.y ~= pos.y)
+    if moved then
+      pos = np
+      go.set_position(vmath.vector3(pos.x, pos.y, pos.z))
+      if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+    end
+  end
+
+  if not has_target and (vx ~= 0 or vy ~= 0) and not moved and now >= self.avoid_until and now >= self.dodge_until then
+    -- blocked on the way to a search goal: slide around the corner
+    local len = math.sqrt(vx * vx + vy * vy)
+    local ux, uy = vx / len, vy / len
+    local step = cfg.speed * 0.9 * dt * 1.3
+    local slid = false
+    for _, side in ipairs({ 1, -1 }) do
+      local tx, ty = -uy * side, ux * side
+      local cand = world.move_unit(pos, tx * step, ty * step, cfg.radius)
+      if cand.x ~= pos.x or cand.y ~= pos.y then
+        pos = cand
+        go.set_position(vmath.vector3(pos.x, pos.y, pos.z))
+        if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+        self.avoid_dx, self.avoid_dy = tx, ty
+        self.avoid_until = now + 0.5
+        slid = true
+        break
+      end
+    end
+    if not slid then
+      self.avoid_until = now + 0.2
+      self.roam = nil
+      if self.investigate then
+        self.investigate = nil
+        self.investigate_until = 0
+      end
+    end
+  end
+
+  -- ---------------------------------------------------------------- view angle
+  if self.force_look_until and now < self.force_look_until then
+    turn_toward(self, self.force_look, cfg.turn_speed * 2.6, dt)
+  elseif has_target then
+    local tpos = self.target.pos
+    turn_toward(self, math.atan2(tpos.y - pos.y, tpos.x - pos.x), cfg.turn_speed, dt)
+  elseif now < self.scan_until then
+    turn_toward(self, self.scan_base + math.sin((now - self.scan_start) * 6.5) * SCAN_SWING, cfg.turn_speed * 1.4, dt)
+  elseif self.search_angle then
+    turn_toward(self, self.search_angle + math.sin(now * 1.9 + self.unit_id * 1.7) * 0.6, cfg.turn_speed * 0.85, dt)
+  end
+  go.set_rotation(vmath.quat_rotation_z(self.angle))
+
+  -- ---------------------------------------------------------------- shooting
+  if has_target and self.reload_until <= now and now >= self.next_shot and now >= self.burst_cd
+    and (now - self.acquired_at) >= cfg.reaction then
+    local tpos = self.target.pos
+    local dx, dy = tpos.x - pos.x, tpos.y - pos.y
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist <= cfg.shoot_range then
+      local aim = math.atan2(dy, dx)
+      if math.abs(world.angle_diff(aim, self.angle)) < AIM_TOLERANCE and world.line_of_sight(pos, tpos) then
+        bot_fire(self, now, pos, self.target)
+      end
+    end
+  end
+end
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("take_damage") then
+    if not self.alive or not world.match.running then return end
+    local amount = message.amount or 0
+    if amount <= 0 then return end
+    self.hp = self.hp - amount
+    self.flash_until = self.time + 0.1
+    set_tint(self, 2.0, 0.25, 0.25, 1)
+    if self.hp <= 0 then
+      die(self)
+      return
+    end
+
+    local now = self.time
+    local pos = go.get_position()
+    local from = message.from
+    if from then
+      local ang = math.atan2(from.y - pos.y, from.x - pos.x)
+      local off_cone = math.abs(world.angle_diff(ang, self.angle)) > self.fov_half
+        or not world.line_of_sight(pos, from)
+      -- turn toward the shot and sweep the view around it
+      self.force_look = ang
+      self.force_look_until = now + 0.35
+      self.investigate = vmath.vector3(from.x, from.y, 0)
+      self.investigate_until = now + 6.0
+      self.path = nil
+      self.path_goal = nil
+      reset_combat_path(self)
+      self.scan_base = ang
+      self.scan_start = now
+      self.scan_until = now + 1.6
+      if off_cone then
+        -- hit from outside the view cone: turn round right away and look again
+        self.target = nil
+        self.last_seen = nil
+        self.perceive_at = 0
+      end
+      self.cover_check_at = 0
+      -- flinch: reverse the strafe and try to dodge perpendicular to the shot
+      self.strafe_dir = -self.strafe_dir
+      self.strafe_switch = 0.35 + math.random() * 0.4
+      self.dodge_dx = -math.sin(ang) * self.strafe_dir
+      self.dodge_dy = math.cos(ang) * self.strafe_dir
+      self.dodge_until = now + 0.2
+    end
+  end
+end
+
+function final(self)
+  world.remove_unit(self.unit_id)
+end

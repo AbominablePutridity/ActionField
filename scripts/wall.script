@@ -1,0 +1,18 @@
+-- Static wall / crate / car block (64 x 64). Variant selects the sprite tile of
+-- the active map theme: "tile_<theme>_<variant>".
+local map_data = require("scripts.map_data")
+
+go.property("variant", hash("wall"))
+
+function init(self)
+  local variant = "wall"
+  if self.variant == hash("crate") then
+    variant = "crate"
+  elseif self.variant == hash("car") then
+    variant = "car"
+  end
+  if variant == "car" and map_data.theme ~= "desert" then
+    variant = "wall"
+  end
+  sprite.play_flipbook("#sprite", hash("tile_" .. map_data.theme .. "_" .. variant))
+end

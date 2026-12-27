@@ -1,0 +1,325 @@
+extrude_borders: 2
+
+images {
+  image: "/assets/images/weapon_knife.png"
+}
+
+images {
+  image: "/assets/images/weapon_pistol.png"
+}
+
+images {
+  image: "/assets/images/weapon_dual.png"
+}
+
+images {
+  image: "/assets/images/weapon_rifle.png"
+}
+
+images {
+  image: "/assets/images/weapon_smg.png"
+}
+
+images {
+  image: "/assets/images/weapon_grenade.png"
+}
+
+images {
+  image: "/assets/images/weapon_shotgun.png"
+}
+
+images {
+  image: "/assets/images/weapon_sniper.png"
+}
+
+images {
+  image: "/assets/images/weapon_revolver.png"
+}
+
+images {
+  image: "/assets/images/weapon_machinegun.png"
+}
+
+images {
+  image: "/assets/images/bullet.png"
+}
+
+images {
+  image: "/assets/images/grenade.png"
+}
+
+images {
+  image: "/assets/images/item_medkit.png"
+}
+
+images {
+  image: "/assets/images/item_ammo.png"
+}
+
+images {
+  image: "/assets/images/item_grenade.png"
+}
+
+images {
+  image: "/assets/images/item_armor.png"
+}
+
+images {
+  image: "/assets/images/item_helmet.png"
+}
+
+images {
+  image: "/assets/images/base_blue.png"
+}
+
+images {
+  image: "/assets/images/base_red.png"
+}
+
+images {
+  image: "/assets/images/crosshair.png"
+}
+
+images {
+  image: "/assets/images/tile_wall.png"
+}
+
+images {
+  image: "/assets/images/tile_crate.png"
+}
+
+images {
+  image: "/assets/images/arena_floor.png"
+}
+
+images {
+  image: "/assets/images/arena_floor_factory.png"
+}
+
+images {
+  image: "/assets/images/arena_floor_desert.png"
+}
+
+images {
+  image: "/assets/images/arena_floor_maya.png"
+}
+
+images {
+  image: "/assets/images/tile_factory_wall.png"
+}
+
+images {
+  image: "/assets/images/tile_factory_crate.png"
+}
+
+images {
+  image: "/assets/images/tile_desert_wall.png"
+}
+
+images {
+  image: "/assets/images/tile_desert_crate.png"
+}
+
+images {
+  image: "/assets/images/tile_desert_car.png"
+}
+
+images {
+  image: "/assets/images/tile_maya_wall.png"
+}
+
+images {
+  image: "/assets/images/tile_maya_crate.png"
+}
+
+animations {
+  id: "player_idle"
+  images {
+    image: "/assets/images/player_idle.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_walk"
+  images {
+    image: "/assets/images/player_walk_1.png"
+  }
+  images {
+    image: "/assets/images/player_walk_2.png"
+  }
+  images {
+    image: "/assets/images/player_walk_3.png"
+  }
+  images {
+    image: "/assets/images/player_walk_4.png"
+  }
+  fps: 10
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_shoot"
+  images {
+    image: "/assets/images/player_shoot_1.png"
+  }
+  images {
+    image: "/assets/images/player_shoot_2.png"
+  }
+  fps: 14
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_runner_walk"
+  images {
+    image: "/assets/images/enemy_runner_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_walk"
+  images {
+    image: "/assets/images/enemy_tank_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_4.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_walk"
+  images {
+    image: "/assets/images/enemy_shooter_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_4.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_walk"
+  images {
+    image: "/assets/images/ally_runner_1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_3.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_walk"
+  images {
+    image: "/assets/images/ally_tank_1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_3.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_4.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_walk"
+  images {
+    image: "/assets/images/ally_shooter_1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_3.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_4.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "muzzle_flash"
+  images {
+    image: "/assets/images/muzzle_flash_1.png"
+  }
+  images {
+    image: "/assets/images/muzzle_flash_2.png"
+  }
+  fps: 24
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "hit_spark"
+  images {
+    image: "/assets/images/hit_spark_1.png"
+  }
+  images {
+    image: "/assets/images/hit_spark_2.png"
+  }
+  images {
+    image: "/assets/images/hit_spark_3.png"
+  }
+  fps: 20
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "explosion"
+  images {
+    image: "/assets/images/explosion_1.png"
+  }
+  images {
+    image: "/assets/images/explosion_2.png"
+  }
+  images {
+    image: "/assets/images/explosion_3.png"
+  }
+  images {
+    image: "/assets/images/explosion_4.png"
+  }
+  fps: 14
+  playback: PLAYBACK_ONCE_FORWARD
+}

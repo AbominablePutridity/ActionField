@@ -1,0 +1,203 @@
+-- Weapon inventory logic: switching, ammo, reloading, cooldown, recoil, spread.
+-- The player script and the bot scripts both use these functions; a bot passes
+-- its own recoil table { recoil = 0, recoil_time = 0 } as `inv`.
+local data = require("scripts.weapon_data")
+
+local M = {}
+
+function M.new_inventory(start)
+  local inv = {
+    current = start or "pistol",
+    ammo = {},
+    reserve = {},
+    reloading = false,
+    reload_end = 0,
+    next_shot = 0,
+    recoil = 0,
+    recoil_time = 0,
+  }
+  for name, w in pairs(data.weapons) do
+    inv.ammo[name] = w.mag_size
+    inv.reserve[name] = w.reserve_max
+  end
+  return inv
+end
+
+function M.current(inv)
+  return data.weapons[inv.current]
+end
+
+function M.ammo_per_shot(w)
+  return w.ammo_per_shot or 1
+end
+
+function M.reset_recoil(inv)
+  inv.recoil = 0
+  inv.recoil_time = 0
+end
+
+function M.set_weapon(inv, name)
+  if not data.weapons[name] then return false end
+  if inv.current == name then return false end
+  inv.current = name
+  inv.reloading = false
+  M.reset_recoil(inv)
+  return true
+end
+
+-- dir = 1 -> next weapon (mouse wheel down), dir = -1 -> previous.
+function M.cycle(inv, dir)
+  local order = data.order
+  local idx = 1
+  for i = 1, #order do
+    if order[i] == inv.current then
+      idx = i
+      break
+    end
+  end
+  idx = ((idx - 1 + dir) % #order) + 1
+  inv.current = order[idx]
+  inv.reloading = false
+  M.reset_recoil(inv)
+  return inv.current
+end
+
+function M.set_slot(inv, slot)
+  for _, name in ipairs(data.order) do
+    if data.weapons[name].slot == slot then
+      return M.set_weapon(inv, name), name
+    end
+  end
+  return false, nil
+end
+
+function M.can_reload(inv)
+  local w = M.current(inv)
+  if w.mag_size <= 0 then return false end
+  if inv.reloading then return false end
+  return inv.ammo[inv.current] < w.mag_size and inv.reserve[inv.current] > 0
+end
+
+function M.start_reload(inv, now)
+  if not M.can_reload(inv) then return false end
+  inv.reloading = true
+  inv.reload_end = now + M.current(inv).reload_time
+  M.reset_recoil(inv)
+  return true
+end
+
+function M.update(inv, now)
+  if inv.reloading and now >= inv.reload_end then
+    local name = inv.current
+    local w = data.weapons[name]
+    local need = w.mag_size - inv.ammo[name]
+    local take = math.min(need, inv.reserve[name])
+    inv.ammo[name] = inv.ammo[name] + take
+    inv.reserve[name] = inv.reserve[name] - take
+    inv.reloading = false
+  end
+end
+
+function M.can_shoot(inv, now)
+  if inv.reloading then return false end
+  if now < inv.next_shot then return false end
+  local w = M.current(inv)
+  if w.mag_size > 0 and inv.ammo[inv.current] < M.ammo_per_shot(w) then
+    return false
+  end
+  return true
+end
+
+-- Consumes ammo and returns the firing weapon definition.
+function M.consume_shot(inv, now)
+  local w = M.current(inv)
+  if w.mag_size > 0 then
+    inv.ammo[inv.current] = inv.ammo[inv.current] - M.ammo_per_shot(w)
+  end
+  inv.next_shot = now + w.fire_rate
+  return w
+end
+
+function M.refill_ammo(inv)
+  for name, w in pairs(data.weapons) do
+    inv.reserve[name] = w.reserve_max
+  end
+end
+
+function M.add_grenades(inv, count)
+  local w = data.weapons.grenade
+  inv.reserve.grenade = math.min(w.reserve_max, inv.reserve.grenade + count)
+  inv.ammo.grenade = w.mag_size
+end
+
+function M.muzzle_position(pos, angle, w)
+  local ox = w.muzzle_x or 30
+  local oy = w.muzzle_y or -4
+  local c, s = math.cos(angle), math.sin(angle)
+  local tx = pos.x + ox * c - oy * s
+  local ty = pos.y + ox * s + oy * c
+  local dx, dy = tx - pos.x, ty - pos.y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len > 0.01 then
+    -- do not let the muzzle poke through a wall when standing next to it
+    local hits = physics.raycast(vmath.vector3(pos.x, pos.y, 0), vmath.vector3(tx, ty, 0), { hash("walls") })
+    if hits and #hits > 0 then
+      local t = math.max(0, hits[1].fraction * len - 8)
+      return vmath.vector3(pos.x + dx / len * t, pos.y + dy / len * t, 0)
+    end
+  end
+  return vmath.vector3(tx, ty, 0)
+end
+
+-- ------------------------------------------------------------------ recoil
+-- Current extra spread from recoil (degrees); cools down over time.
+function M.recoil(inv, w, now)
+  local cur = inv.recoil or 0
+  if cur > 0 then
+    local dt = now - (inv.recoil_time or now)
+    if dt > 0 then
+      cur = math.max(0, cur - (w.recoil_recover or 10) * dt)
+    end
+  end
+  inv.recoil = cur
+  inv.recoil_time = now
+  return cur
+end
+
+-- Adds one shot of recoil spread.
+function M.add_recoil(inv, w, now)
+  local cur = M.recoil(inv, w, now)
+  inv.recoil = math.min(w.recoil_max or 0, cur + (w.recoil_spread or 0))
+  inv.recoil_time = now
+  return inv.recoil
+end
+
+-- Total spread (base + recoil), degrees.
+function M.current_spread(inv, w, now)
+  return (w.spread_angle or 0) + M.recoil(inv, w, now)
+end
+
+-- Sniper cone width (degrees) for a trigger held for `held` seconds:
+-- narrows to charge_min_spread at charge_perfect, then widens again.
+function M.sniper_spread(w, held)
+  local s0 = w.charge_start_spread or 16
+  local s1 = w.charge_min_spread or 0.15
+  local s2 = w.charge_max_spread or 10
+  local t1 = w.charge_perfect or 1.1
+  local t2 = w.charge_over or 1.4
+  if held <= 0 then return s0 end
+  if held <= t1 then
+    local k = 1 - held / t1
+    return s1 + (s0 - s1) * k * k
+  end
+  local k = math.min(1, (held - t1) / t2)
+  return s1 + (s2 - s1) * k * k
+end
+
+function M.random_spread(angle, spread_deg)
+  if not spread_deg or spread_deg <= 0 then return angle end
+  local half = math.rad(spread_deg) * 0.5
+  return angle + (math.random() * 2 - 1) * half
+end
+
+return M

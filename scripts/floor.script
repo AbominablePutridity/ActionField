@@ -1,0 +1,6 @@
+-- Arena floor: plays the floor animation of the active map theme.
+local map_data = require("scripts.map_data")
+
+function init(self)
+  sprite.play_flipbook("#sprite", hash(map_data.floor_sprite))
+end

@@ -1,0 +1,161 @@
+-- Projectile for every firearm and for grenades. Spawned by factory.create()
+-- from the muzzle. Bullets use a raycast segment per frame (walls + units) and
+-- register in world.bullets so bots can dodge them. Grenades bounce, fuse and
+-- deal area damage.
+go.property("team", hash("blue"))
+go.property("damage", 10)
+go.property("speed", 1200)
+go.property("kind", hash("bullet"))
+go.property("fuse", 1.7)
+go.property("area", 150)
+go.property("scale", 1.0)
+
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+
+local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
+
+local function spawn_fx(pos, angle, anim, scale)
+  factory.create("#fx_factory", vmath.vector3(pos.x, pos.y, 3),
+    vmath.quat_rotation_z(angle), { anim = anim, scale = scale or 1.0 })
+end
+
+function init(self)
+  self.team_name = TEAM_NAME[self.team] or "blue"
+  local pos = go.get_position()
+  local rot = go.get_rotation()
+  self.angle = 2 * math.atan2(rot.z, rot.w)
+  self.dir = vmath.vector3(math.cos(self.angle), math.sin(self.angle), 0)
+  self.life = 0
+  self.is_grenade = (self.kind == hash("grenade"))
+  self.key = go.get_id()
+  if self.is_grenade then
+    sprite.play_flipbook("#sprite", hash("grenade"))
+    self.vel = self.speed
+  else
+    sprite.play_flipbook("#sprite", hash("bullet"))
+    go.set("#sprite", "scale", vmath.vector3(self.scale, self.scale, 1))
+    world.bullets[self.key] = {
+      team = self.team_name, pos = vmath.vector3(pos.x, pos.y, 0),
+      dir = self.dir, speed = self.speed, alive = true,
+    }
+  end
+end
+
+local function unregister(self)
+  local b = world.bullets[self.key]
+  if b then
+    b.alive = false
+    world.bullets[self.key] = nil
+  end
+end
+
+local function explode(self)
+  local pos = go.get_position()
+  world.damage_area(pos, self.area, self.damage, self.team_name)
+  spawn_fx(pos, 0, hash("explosion"), self.area / 80)
+  go.delete()
+end
+
+function update(self, dt)
+  local pos = go.get_position()
+  local entry = world.bullets[self.key]
+  if entry then
+    entry.pos.x = pos.x
+    entry.pos.y = pos.y
+  end
+
+  if self.is_grenade then
+    self.life = self.life + dt
+    if self.life >= self.fuse then
+      explode(self)
+      return
+    end
+    self.vel = math.max(0, self.vel - self.vel * 2.2 * dt)
+    local step = self.vel * dt
+    if step > 0.01 then
+      local to = vmath.vector3(pos.x + self.dir.x * step, pos.y + self.dir.y * step, 0)
+      local hits = physics.raycast(pos, to, { hash("walls") })
+      if hits and #hits > 0 then
+        local n = hits[1].normal
+        local d = self.dir.x * n.x + self.dir.y * n.y
+        self.dir = vmath.vector3(self.dir.x - 2 * d * n.x, self.dir.y - 2 * d * n.y, 0)
+        self.vel = self.vel * 0.45
+        self.angle = math.atan2(self.dir.y, self.dir.x)
+        go.set_rotation(vmath.quat_rotation_z(self.angle))
+      else
+        go.set_position(vmath.vector3(to.x, to.y, 0.5))
+      end
+    end
+    return
+  end
+
+  self.life = self.life + dt
+  if self.life > 3.0 then
+    unregister(self)
+    go.delete()
+    return
+  end
+
+  if world.circle_blocked(pos.x, pos.y, 4) then
+    unregister(self)
+    go.delete()
+    return
+  end
+  local max_dist = self.speed * dt
+  local from = vmath.vector3(pos.x + self.dir.x * 2, pos.y + self.dir.y * 2, 0.5)
+  local to = vmath.vector3(from.x + self.dir.x * (max_dist - 2), from.y + self.dir.y * (max_dist - 2), 0.5)
+
+  local wall_t = max_dist + 1
+  local wall_point = nil
+  local hits = physics.raycast(from, to, { hash("walls") })
+  if hits and #hits > 0 then
+    wall_t = hits[1].fraction * max_dist
+    wall_point = hits[1].position
+  end
+  -- grid-based backup: guarantee bullets never pass through wall tiles even if
+  -- the physics raycast missed (e.g. object limit / shape gaps)
+  if not wall_point then
+    local steps = math.ceil(max_dist / (map_data.TILE * 0.25))
+    if steps < 1 then steps = 1 end
+    for i = 1, steps do
+      local t = i / steps
+      local x = from.x + (to.x - from.x) * t
+      local y = from.y + (to.y - from.y) * t
+      local col, row = map_data.cell_of(x, y)
+      local wc = map_data.wall_cells[row]
+      if wc and wc[col] then
+        wall_point = vmath.vector3(x, y, 0.5)
+        wall_t = max_dist * t
+        break
+      end
+    end
+  end
+
+  local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, 5)
+  if unit and unit_t <= wall_t then
+    msg.post(unit.url, "take_damage", { amount = self.damage, from = from })
+    spawn_fx(unit_point, self.angle + math.random() * 3.0, hash("hit_spark"), 1.0)
+    unregister(self)
+    go.delete()
+    return
+  end
+  if wall_point then
+    spawn_fx(wall_point, self.angle + math.random() * 3.0, hash("hit_spark"), 0.8)
+    unregister(self)
+    go.delete()
+    return
+  end
+
+  go.set_position(vmath.vector3(to.x, to.y, 0.5))
+end
+
+function final(self)
+  if self.key then
+    local b = world.bullets[self.key]
+    if b then
+      b.alive = false
+      world.bullets[self.key] = nil
+    end
+  end
+end

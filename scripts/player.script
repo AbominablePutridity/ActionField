@@ -1,0 +1,430 @@
+-- Player controller: WASD movement, aim at cursor, weapon system, pickups,
+-- damage / respawn. The player belongs to the blue team.
+-- Recoil: every shot adds spread (until it cools down) and pushes the player
+-- back. The sniper (charge weapon) fires on release: hold to narrow the cone,
+-- release at the narrowest point for an accurate shot.
+local world = require("scripts.world")
+local weapon_system = require("scripts.weapon_system")
+local weapon_data = require("scripts.weapon_data")
+
+local MOVE_SPEED = 265
+local PLAYER_RADIUS = 20
+local RESPAWN_INVULN = 1.6
+local PICKUP_RADIUS = 34
+
+local function set_tint(self, r, g, b, a)
+  go.set("#sprite", "tint", vmath.vector4(r, g, b, a))
+  go.set("#weapon_sprite", "tint", vmath.vector4(1, 1, 1, a))
+end
+
+local function play_anim(self, name)
+  if self.anim ~= name then
+    self.anim = name
+    sprite.play_flipbook("#sprite", hash(name))
+  end
+end
+
+local function update_weapon_sprite(self)
+  local w = weapon_system.current(self.inv)
+  if self.weapon_anim ~= w.sprite then
+    self.weapon_anim = w.sprite
+    sprite.play_flipbook("#weapon_sprite", hash(w.sprite))
+  end
+end
+
+local function update_hud(self)
+  local w = weapon_system.current(self.inv)
+  local h = world.hud
+  h.hp = math.max(0, math.floor(self.hp + 0.5))
+  h.max_hp = self.max_hp
+  h.armor = math.floor(self.armor + 0.5)
+  h.helmet = self.helmet
+  h.alive = self.alive
+  h.weapon = w.name
+  h.ammo = self.inv.ammo[self.inv.current] or 0
+  h.mag = w.mag_size
+  h.reserve = self.inv.reserve[self.inv.current] or 0
+  h.reloading = self.inv.reloading
+  if self.inv.reloading then
+    local total = math.max(0.01, w.reload_time)
+    h.reload_frac = math.max(0, math.min(1, 1 - (self.inv.reload_end - self.time) / total))
+  else
+    h.reload_frac = 0
+  end
+  -- crosshair size: current spread, or the sniper charge cone
+  if self.charging and w.charge and self.charge_start then
+    local sp = self.charge_spread or 0
+    h.charging = true
+    h.charge = (self.time - self.charge_start) / (w.charge_perfect or 1.1)
+    h.charge_perfect = sp <= (w.charge_min_spread or 0.15) + 0.8
+    h.spread = sp
+  else
+    h.charging = false
+    h.charge = 0
+    h.charge_perfect = false
+    if w.kind == "melee" then
+      h.spread = 0
+    else
+      h.spread = weapon_system.current_spread(self.inv, w, self.time)
+    end
+  end
+end
+
+local function apply_pickup(self, kind)
+  if kind == "medkit" then
+    self.hp = math.min(self.max_hp, self.hp + 45)
+  elseif kind == "ammo" then
+    weapon_system.refill_ammo(self.inv)
+  elseif kind == "grenade" then
+    weapon_system.add_grenades(self.inv, 2)
+  elseif kind == "armor" then
+    self.armor = math.min(100, self.armor + 50)
+  elseif kind == "helmet" then
+    self.helmet = true
+  end
+end
+
+local function check_pickups(self, pos)
+  for _, it in pairs(world.items) do
+    if it.active then
+      local dx, dy = it.pos.x - pos.x, it.pos.y - pos.y
+      if dx * dx + dy * dy <= PICKUP_RADIUS * PICKUP_RADIUS then
+        apply_pickup(self, it.kind)
+        it.active = false
+        msg.post(it.url, "taken")
+      end
+    end
+  end
+end
+
+-- spread_override: sniper cone width at release (nil = base spread + recoil).
+local function fire(self, now, spread_override)
+  local w = weapon_system.current(self.inv)
+  local inv = self.inv
+  local pos = go.get_position()
+
+  if w.kind == "melee" then
+    -- knife: damage every enemy in a cone in front of the player
+    local ax, ay = math.cos(self.aim_angle), math.sin(self.aim_angle)
+    for _, u in pairs(world.units) do
+      if u.alive and u.team ~= "blue" then
+        local dx, dy = u.pos.x - pos.x, u.pos.y - pos.y
+        local dist = math.sqrt(dx * dx + dy * dy)
+        if dist <= w.range + u.radius then
+          local dot = (dx * ax + dy * ay) / math.max(dist, 0.001)
+          if dot > 0.35 then
+            msg.post(u.url, "take_damage", { amount = w.damage, from = pos })
+            factory.create("#fx_factory", vmath.vector3((pos.x + u.pos.x) * 0.5, (pos.y + u.pos.y) * 0.5, 3),
+              vmath.quat_rotation_z(math.random() * 6.28), { anim = hash("hit_spark") })
+          end
+        end
+      end
+    end
+    weapon_system.consume_shot(inv, now)
+  else
+    local muzzle = weapon_system.muzzle_position(pos, self.aim_angle, w)
+    if w.kind == "grenade" then
+      factory.create("#bullet_factory", vmath.vector3(muzzle.x, muzzle.y, 0.5),
+        vmath.quat_rotation_z(self.aim_angle), {
+          team = hash("blue"), damage = w.damage, speed = w.bullet_speed, kind = hash("grenade"),
+          fuse = w.fuse, area = w.blast_radius, scale = 1.0,
+        })
+      weapon_system.consume_shot(inv, now)
+    else
+      local spread = spread_override or weapon_system.current_spread(inv, w, now)
+      for _ = 1, w.pellets do
+        local a = weapon_system.random_spread(self.aim_angle, spread)
+        factory.create("#bullet_factory", vmath.vector3(muzzle.x, muzzle.y, 0.5),
+          vmath.quat_rotation_z(a), {
+            team = hash("blue"), damage = w.damage, speed = w.bullet_speed, kind = hash("bullet"),
+            scale = w.bullet_scale or 1.0,
+          })
+      end
+      weapon_system.consume_shot(inv, now)
+      weapon_system.add_recoil(inv, w, now)
+      local flash_scale = (w.pellets > 1) and 1.4 or 1.0
+      factory.create("#fx_factory", vmath.vector3(muzzle.x, muzzle.y, 3),
+        vmath.quat_rotation_z(self.aim_angle), { anim = hash("muzzle_flash"), scale = flash_scale })
+    end
+
+    -- recoil kick: push the player back, walls stop the push
+    local kick = w.recoil_kick or 0
+    if kick > 0 then
+      local np = world.move_unit(pos, -math.cos(self.aim_angle) * kick, -math.sin(self.aim_angle) * kick, PLAYER_RADIUS)
+      if np.x ~= pos.x or np.y ~= pos.y then
+        go.set_position(vmath.vector3(np.x, np.y, pos.z))
+        local unit = world.units[self.unit_id]
+        if unit then unit.pos = vmath.vector3(np.x, np.y, 0) end
+      end
+    end
+  end
+
+  -- recoil animation (restarted on every shot)
+  self.shoot_anim_until = now + 0.14
+  self.anim = "player_shoot"
+  sprite.play_flipbook("#sprite", hash("player_shoot"))
+
+  -- auto reload when the magazine is empty
+  if w.mag_size > 0 and inv.ammo[inv.current] < weapon_system.ammo_per_shot(w) then
+    weapon_system.start_reload(inv, now)
+  end
+end
+
+local function die(self)
+  self.alive = false
+  self.trigger = false
+  self.trigger_pressed = false
+  self.charge_start = nil
+  self.charging = false
+  self.keys.w, self.keys.a, self.keys.s, self.keys.d = false, false, false, false
+  set_tint(self, 0.35, 0.35, 0.35, 0.55)
+  local unit = world.units[self.unit_id]
+  if unit then unit.alive = false end
+  msg.post(world.manager_url, "unit_died", { team = "blue", kind = "player" })
+end
+
+local function respawn(self, pos)
+  go.set_position(vmath.vector3(pos.x, pos.y, 2))
+  self.hp = self.max_hp
+  self.alive = true
+  self.inv.reloading = false
+  self.charge_start = nil
+  self.charging = false
+  self.invulnerable_until = self.time + RESPAWN_INVULN
+  weapon_system.reset_recoil(self.inv)
+  set_tint(self, 1, 1, 1, 1)
+  local unit = world.units[self.unit_id]
+  if unit then
+    unit.pos = vmath.vector3(pos.x, pos.y, 0)
+    unit.alive = true
+  end
+end
+
+function init(self)
+  msg.post(".", "acquire_input_focus")
+  self.url = msg.url()
+  self.hp = 100
+  self.max_hp = 100
+  self.armor = 0
+  self.helmet = false
+  self.alive = true
+  self.time = 0
+  self.invulnerable_until = 0
+  self.flash_until = 0
+  self.shoot_anim_until = 0
+  self.anim = nil
+  self.weapon_anim = nil
+  self.aim_angle = 0
+  self.keys = { w = false, a = false, s = false, d = false }
+  self.trigger = false
+  self.trigger_pressed = false
+  self.charge_start = nil
+  self.charge_spread = nil
+  self.charging = false
+  self.inv = weapon_system.new_inventory("pistol")
+
+  local pos = go.get_position()
+  self.unit_id = world.add_unit({
+    url = self.url, team = "blue", kind = "player", is_player = true,
+    alive = true, pos = vmath.vector3(pos.x, pos.y, 0), radius = PLAYER_RADIUS,
+  })
+  msg.post(world.manager_url, "player_spawned", { url = self.url })
+
+  go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
+  play_anim(self, "player_idle")
+  update_weapon_sprite(self)
+  update_hud(self)
+end
+
+function update(self, dt)
+  local now = self.time + dt
+  self.time = now
+  local pos = go.get_position()
+
+  -- hit flash (red tint for 0.1 s) and respawn invulnerability blink
+  if self.alive then
+    if self.invulnerable_until > now then
+      local a = 0.55 + 0.45 * math.abs(math.sin(now * 18))
+      go.set("#sprite", "tint", vmath.vector4(1, 1, 1, a))
+    elseif self.flash_until > 0 and now >= self.flash_until then
+      self.flash_until = 0
+      set_tint(self, 1, 1, 1, 1)
+    elseif self.invulnerable_until > 0 and self.invulnerable_until <= now then
+      self.invulnerable_until = 0
+      set_tint(self, 1, 1, 1, 1)
+    end
+  end
+
+  local unit = world.units[self.unit_id]
+  if unit then
+    unit.pos = vmath.vector3(pos.x, pos.y, 0)
+    unit.alive = self.alive
+  end
+
+  if not self.alive then
+    update_hud(self)
+    return
+  end
+
+  -- movement in screen axes (WASD)
+  local mx, my = 0, 0
+  if self.keys.d then mx = mx + 1 end
+  if self.keys.a then mx = mx - 1 end
+  if self.keys.w then my = my + 1 end
+  if self.keys.s then my = my - 1 end
+  if not world.match.running or world.menu_open then mx, my = 0, 0 end
+  local moving = (mx ~= 0 or my ~= 0)
+  if moving then
+    local inv_len = 1 / math.sqrt(mx * mx + my * my)
+    mx, my = mx * inv_len, my * inv_len
+    local step = MOVE_SPEED * math.min(dt, 0.05)
+    local np = world.move_unit(pos, mx * step, my * step, PLAYER_RADIUS)
+    if np.x ~= pos.x or np.y ~= pos.y then
+      go.set_position(vmath.vector3(np.x, np.y, pos.z))
+      pos = np
+      if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+    end
+  end
+
+  -- aim at the cursor (camera.script converts mouse position to world space)
+  local target = world.mouse.world
+  local dx, dy = target.x - pos.x, target.y - pos.y
+  if dx * dx + dy * dy > 1 then
+    self.aim_angle = math.atan2(dy, dx)
+  end
+  go.set_rotation(vmath.quat_rotation_z(self.aim_angle))
+
+  weapon_system.update(self.inv, now)
+  update_weapon_sprite(self)
+
+  local w = weapon_system.current(self.inv)
+  self.charging = false
+  if not w.charge then self.charge_start = nil end
+
+  -- shooting: charge weapons fire on release, automatic ones while held,
+  -- the rest once per click
+  if world.match.running and not world.menu_open and self.trigger then
+    if w.charge then
+      if not self.charge_start and weapon_system.can_shoot(self.inv, now) then
+        self.charge_start = now
+      end
+      if self.charge_start then
+        self.charging = true
+        self.charge_spread = weapon_system.sniper_spread(w, now - self.charge_start)
+      end
+    elseif w.auto or self.trigger_pressed then
+      if weapon_system.can_shoot(self.inv, now) then
+        fire(self, now)
+      elseif self.trigger_pressed and not self.inv.reloading then
+        weapon_system.start_reload(self.inv, now)
+      end
+    end
+    self.trigger_pressed = false
+  else
+    self.trigger_pressed = false
+    if self.charge_start then
+      -- trigger released: fire with the cone width reached at this moment
+      if self.alive and world.match.running and w.charge and weapon_system.can_shoot(self.inv, now) then
+        fire(self, now, weapon_system.sniper_spread(w, now - self.charge_start))
+      end
+      self.charge_start = nil
+    end
+  end
+
+  -- animation state: shooting > walking > idle
+  if now >= self.shoot_anim_until then
+    if moving then
+      play_anim(self, "player_walk")
+    else
+      play_anim(self, "player_idle")
+    end
+  end
+
+  if world.match.running and not world.menu_open then
+    check_pickups(self, pos)
+  end
+
+  update_hud(self)
+end
+
+function on_input(self, action_id, action)
+  if action.x and action.y then
+    world.mouse.x = action.x
+    world.mouse.y = action.y
+  end
+  if world.menu_open then return end
+  if action_id == hash("up") then
+    self.keys.w = (action.value or 0) > 0.5
+  elseif action_id == hash("down") then
+    self.keys.s = (action.value or 0) > 0.5
+  elseif action_id == hash("left") then
+    self.keys.a = (action.value or 0) > 0.5
+  elseif action_id == hash("right") then
+    self.keys.d = (action.value or 0) > 0.5
+  elseif action_id == hash("shoot") then
+    if world.menu_open then return end
+    if action.pressed then
+      self.trigger = true
+      self.trigger_pressed = true
+    elseif action.released then
+      self.trigger = false
+    end
+  elseif action_id == hash("reload") then
+    if action.pressed and self.alive then
+      weapon_system.start_reload(self.inv, self.time)
+      self.charge_start = nil
+    end
+  elseif action_id == hash("weapon_next") then
+    if action.value == 1 then
+      weapon_system.cycle(self.inv, 1)
+      self.weapon_anim = nil
+      self.charge_start = nil
+    end
+  elseif action_id == hash("weapon_prev") then
+    if action.value == 1 then
+      weapon_system.cycle(self.inv, -1)
+      self.weapon_anim = nil
+      self.charge_start = nil
+    end
+  elseif action.pressed and action_id then
+    for slot = 1, 10 do
+      if action_id == hash("slot_" .. slot) then
+        local ok = weapon_system.set_slot(self.inv, slot)
+        if ok then
+          self.weapon_anim = nil
+          self.charge_start = nil
+        end
+        break
+      end
+    end
+  end
+end
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("take_damage") then
+    if not self.alive or not world.match.running then return end
+    if self.invulnerable_until > self.time then return end
+    local amount = message.amount or 0
+    if amount <= 0 then return end
+    -- armor absorbs half of the damage until it is depleted, helmet cuts 20%
+    if self.armor > 0 then
+      local absorbed = math.min(self.armor, amount * 0.5)
+      self.armor = self.armor - absorbed
+      amount = amount - absorbed
+    end
+    if self.helmet then amount = amount * 0.8 end
+    self.hp = self.hp - amount
+    self.flash_until = self.time + 0.1
+    go.set("#sprite", "tint", vmath.vector4(1.8, 0.3, 0.3, 1))
+    if self.hp <= 0 then
+      self.hp = 0
+      die(self)
+    end
+  elseif message_id == hash("respawn") then
+    respawn(self, message.pos)
+  end
+end
+
+function final(self)
+  world.remove_unit(self.unit_id)
+end
