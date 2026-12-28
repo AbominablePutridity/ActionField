@@ -75,6 +75,10 @@ key_trigger {
   action: "debug_bots"
 }
 key_trigger {
+  input: KEY_F5
+  action: "range_test"
+}
+key_trigger {
   input: KEY_ESC
   action: "menu_toggle"
 }

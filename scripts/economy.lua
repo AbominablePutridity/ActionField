@@ -81,23 +81,47 @@ function M.new_inventory(primary, sidearm, has_grenade)
   return inv
 end
 
+-- Bot preferences: class-appropriate primaries. A random factor on top of
+-- these weights makes every bot (allies and enemies) pick a different gun
+-- from the affordable pool instead of everyone buying the same one.
+local BOT_PREF = {
+  runner = { smg = 4.0, shotgun = 3.0, rifle = 1.2, sniper = 0.4, machinegun = 0.2 },
+  shooter = { rifle = 4.0, sniper = 1.6, shotgun = 1.4, smg = 1.0, machinegun = 0.5 },
+  tank = { machinegun = 4.0, shotgun = 2.6, rifle = 2.0, smg = 0.8, sniper = 0.3 },
+}
+
 -- Auto-buy for a bot at round start. Returns the chosen primary name.
-function M.bot_buy(name, round)
+function M.bot_buy(name, round, unit_type)
   local money = M.get_money(name)
   -- pistol round: no primary
   if round == 1 then
     M.set_money(name, money)
     return nil, false
   end
-  -- choose the most expensive affordable primary
-  local best, best_price = nil, -1
+  local affordable = {}
   for _, wname in ipairs(M.primary_weapons()) do
-    local p = M.price(wname)
-    if p <= money and p > best_price then
-      best, best_price = wname, p
+    if M.price(wname) <= money then
+      affordable[#affordable + 1] = wname
     end
   end
-  local primary = best
+  local primary = nil
+  if #affordable > 0 then
+    local prefs = BOT_PREF[unit_type] or {}
+    local total = 0
+    local weights = {}
+    for i, wname in ipairs(affordable) do
+      local w = (prefs[wname] or 0.6) * (0.35 + math.random() * 0.65)
+      weights[i] = w
+      total = total + w
+    end
+    local roll = math.random() * total
+    local acc = 0
+    primary = affordable[#affordable]
+    for i, wname in ipairs(affordable) do
+      acc = acc + weights[i]
+      if roll <= acc then primary = wname; break end
+    end
+  end
   local has_grenade = false
   if primary then money = money - M.price(primary) end
   -- optional grenade if affordable
@@ -145,6 +169,9 @@ function M.buy(inv, name, money_name)
     inv.ammo[name] = w.mag_size
     inv.reserve[name] = w.reserve_max
     inv.current = name
+    inv.reloading = false
+    inv.next_shot = 0
+    weapon_system.reset_recoil(inv)
     M.set_money(money_name, money - price)
     return true, "bought " .. name
   end
@@ -164,6 +191,9 @@ function M.buy(inv, name, money_name)
   inv.ammo[name] = w.mag_size
   inv.reserve[name] = w.reserve_max
   inv.current = name
+  inv.reloading = false
+  inv.next_shot = 0
+  weapon_system.reset_recoil(inv)
   M.set_money(money_name, money - price)
   return true, "bought " .. name
 end

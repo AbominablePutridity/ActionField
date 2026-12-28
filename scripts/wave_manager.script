@@ -8,6 +8,7 @@ local world = require("scripts.world")
 local map_data = require("scripts.map_data")
 local economy = require("scripts.economy")
 local bot_routes = require("scripts.bot_routes")
+local weapon_system = require("scripts.weapon_system")
 
 local RED_RESERVE_TOTAL = 20
 local BLUE_RESERVE_TOTAL = 8
@@ -151,8 +152,91 @@ local function on_unit_died(self, message)
   return
 end
 
+local start_match
+
+-- Shooting range (F5): the nearest floor spot to `dist` px from `from` that
+-- has a clear line of sight to `from` (toward the map center).
+local function range_spot(from, dist)
+  local cx, cy = map_data.WIDTH * 0.5, map_data.HEIGHT * 0.5
+  local dx, dy = cx - from.x, cy - from.y
+  local l = math.sqrt(dx * dx + dy * dy)
+  if l < 1 then dx, dy, l = 0, -1, 1 end
+  dx, dy = dx / l, dy / l
+  local want_x, want_y = from.x + dx * dist, from.y + dy * dist
+  local best, bd = nil, math.huge
+  for _, p in ipairs(map_data.floor_cells) do
+    if p.x > 48 and p.x < map_data.WIDTH - 48 and p.y > 48 and p.y < map_data.HEIGHT - 48 then
+      local d = math.sqrt((p.x - from.x) ^ 2 + (p.y - from.y) ^ 2)
+      if math.abs(d - dist) < 70 then
+        local score = (p.x - want_x) ^ 2 + (p.y - want_y) ^ 2
+        if score < bd and world.line_of_sight(from, p) then
+          best, bd = p, score
+        end
+      end
+    end
+  end
+  return best
+end
+
+local function spawn_range_targets(self)
+  self.range_targets = {
+    { type = "runner", dist = 200, index = 1 },
+    { type = "shooter", dist = 400, index = 2 },
+    { type = "tank", dist = 600, index = 3 },
+  }
+  self.range_prev = {}
+  self.range_log_at = nil
+  local from = vmath.vector3(map_data.bases.blue.x, map_data.bases.blue.y, 0)
+  for _, t in ipairs(self.range_targets) do
+    local p = range_spot(from, t.dist) or world.nearest_floor_point(from.x + t.dist, from.y)
+    t.spot = p
+    t.name = "Enemy " .. t.index
+    if p then
+      -- test-range values only: the target survives long enough to count hits,
+      -- and its fire does not kill the player. Real matches use hp_scale 1.
+      spawn_unit(self, t.type, "red", p, 2000.0, 0.01, t.index)
+    end
+  end
+end
+
+-- Range log (F5): every 5 s prints player accuracy, dodges per window and the
+-- time from seeing the player to the first shot for every target bot.
+local function range_log(self, now)
+  if not self.range_log_at then self.range_log_at = now + 5.0 end
+  if now < self.range_log_at then return end
+  self.range_log_at = now + 5.0
+  local rs = world.range_stats or { shots = 0, hits = 0 }
+  local parts = {}
+  local first = {}
+  for _, t in ipairs(self.range_targets or {}) do
+    local u = nil
+    for _, uu in pairs(world.units) do
+      if uu.alive and uu.name == t.name then u = uu; break end
+    end
+    local dod = (u and u.dodges) or 0
+    local prev = (self.range_prev or {})[t.name] or 0
+    self.range_prev = self.range_prev or {}
+    self.range_prev[t.name] = dod
+    parts[#parts + 1] = string.format("%s %d [%s]", t.name, dod - prev, u and tostring(u.state) or "dead")
+    first[#first + 1] = string.format("%s %.2fs", t.name,
+      (u and u.first_shot_delay) and u.first_shot_delay or -1)
+  end
+  local acc = (rs.shots > 0) and (100 * rs.hits / rs.shots) or 0
+  print(string.format("[range] %.0fs: player shots %d hits %d (%.0f%%); dodges/5s: %s; first shot: %s",
+    now, rs.shots, rs.hits, acc, table.concat(parts, ", "), table.concat(first, ", ")))
+  world.match.message = string.format("RANGE: hits %d / %d shots (%d%%)  |  F4 overlay  |  F5 exit",
+    rs.hits, rs.shots, math.floor(acc + 0.5))
+  self.message_until = now + 6.0
+end
+
+local function toggle_range(self)
+  world.range_mode = not world.range_mode
+  print("[debug] range mode " .. (world.range_mode and "ON" or "OFF"))
+  start_match(self, map_data.key)
+end
+
 -- (Re)builds the world for the given map key (nil = keep the current map).
-local function start_match(self, map_key)
+start_match = function(self, map_key)
   if map_key and map_key ~= map_data.key then
     map_data.load(map_key)
   end
@@ -168,10 +252,12 @@ local function start_match(self, map_key)
   end
   self.spawned = {}
   world.clear_dynamic()
+  local is_range = world.range_mode
   world.match = {
     running = true, winner = nil, reason = "", time = 0,
     wave = 0, red_reserve = 0, blue_reserve = 0, message = "",
-    round = self.round, max_rounds = self.max_rounds,
+    round = is_range and math.max(self.round, 5) or self.round,
+    max_rounds = self.max_rounds,
     blue_score = self.blue_score, red_score = self.red_score, final = false,
   }
 
@@ -182,24 +268,31 @@ local function start_match(self, map_key)
   self.wave_break = 1.5
   self.pending_red = {}
   self.pending_blue = {}
-  -- red team: spawn ALL enemy bots at round start (no respawn during the round)
-  local nred = self.red_reserve_total or 21
-  if nred < 1 then nred = 1 end
-  if nred > 60 then nred = 60 end
-  for i = 1, nred do
-    local t = "runner"
-    if i % 3 == 0 then t = "shooter" end
-    if i % 5 == 0 then t = "tank" end
-    spawn_unit(self, t, "red", pick_spawn("red", true), 1.0, 1.0, i)
+  if is_range then
+    world.range_stats = { shots = 0, hits = 0 }
   end
-  -- blue team: spawn ALL allies at round start (no respawn during the round)
-  local ally_types = { "shooter", "runner", "tank", "shooter", "runner" }
-  local nallies = self.blue_ally_target or 20
-  if nallies < 1 then nallies = 1 end
-  if nallies > 60 then nallies = 60 end
-  for i = 1, nallies do
-    local t = ally_types[((i - 1) % #ally_types) + 1]
-    spawn_unit(self, t, "blue", pick_spawn("blue", false), 1.0, 1.0, i)
+  if not is_range then
+    -- red team: spawn ALL enemy bots at round start (no respawn during the round)
+    local nred = self.red_reserve_total or 21
+    if nred < 1 then nred = 1 end
+    if nred > 60 then nred = 60 end
+    for i = 1, nred do
+      local t = "runner"
+      if i % 3 == 0 then t = "shooter" end
+      if i % 5 == 0 then t = "tank" end
+      spawn_unit(self, t, "red", pick_spawn("red", true), 1.0, 1.0, i)
+    end
+    -- blue team: spawn ALL allies at round start (no respawn during the round)
+    local ally_types = { "shooter", "runner", "tank", "shooter", "runner" }
+    local nallies = self.blue_ally_target or 20
+    if nallies < 1 then nallies = 1 end
+    if nallies > 60 then nallies = 60 end
+    for i = 1, nallies do
+      local t = ally_types[((i - 1) % #ally_types) + 1]
+      spawn_unit(self, t, "blue", pick_spawn("blue", false), 1.0, 1.0, i)
+    end
+  else
+    self.range_targets = {}
   end
   self.respawns = {}
   self.next_red_spawn = 0
@@ -232,6 +325,10 @@ local function start_match(self, map_key)
 
   -- player at the blue base
   local p = map_data.bases.blue
+  if is_range then
+    -- range: the player gets every weapon from weapon_data to test them
+    world.player_inventory = weapon_system.new_inventory("rifle", nil)
+  end
   spawn(self, "#player_factory", vmath.vector3(p.x, p.y, 2))
 
   -- buy phase: give time to buy weapons
@@ -243,10 +340,24 @@ local function start_match(self, map_key)
   world.match.message = "MAP: " .. map_data.title
   self.message_until = 3.0
   msg.post("/camera", "map_changed")
+  if is_range then
+    spawn_range_targets(self)
+    world.buy_open = false
+    world.buy_until = 0
+    world.match.running = true
+    world.match.message = "RANGE: 3 targets | F4 overlay | F5 exit"
+    self.message_until = 1e9
+  end
+end
+
+local function toggle_bot_debug()
+  world.debug_bots = not world.debug_bots
+  print("[debug] bot debug overlay " .. (world.debug_bots and "ON" or "OFF"))
 end
 
 function init(self)
   math.randomseed(os.time())
+  world.range_mode = false
   world.manager_url = msg.url()
   msg.post(".", "acquire_input_focus")
   self.spawned = {}
@@ -280,8 +391,11 @@ function on_input(self, action_id, action)
   end
   if action.pressed and action_id then
     if action_id == hash("debug_bots") then
-      world.debug_bots = not world.debug_bots
-      print("[debug] bot debug overlay " .. (world.debug_bots and "ON" or "OFF"))
+      toggle_bot_debug()
+      return
+    end
+    if action_id == hash("range_test") then
+      toggle_range(self)
       return
     end
     local key = MAP_KEYS[action_id]
@@ -323,8 +437,11 @@ local function draw_debug(self, now)
     set_debug_label(self, count, x, y, text, r, g, b, a or 1)
   end
   local cam = world.cam_pos
+  local counts = { hide = 0, peek = 0, investigate = 0, strafe = 0, combat = 0, patrol = 0, lookout = 0, shooting = 0 }
   for _, u in pairs(world.units) do
     if u.alive and not u.is_player then
+      if u.state and counts[u.state] then counts[u.state] = counts[u.state] + 1 end
+      if u.shooting then counts.shooting = counts.shooting + 1 end
       local px, py = u.pos.x, u.pos.y
       local near = math.abs(px - cam.x) <= 800 and math.abs(py - cam.y) <= 540
       if near and u.state then
@@ -335,6 +452,18 @@ local function draw_debug(self, now)
         elseif u.state == "patrol" then sr, sg, sb = 0.45, 1, 0.5
         elseif u.state == "lookout" then sr, sg, sb = 0.4, 0.85, 1 end
         mark(px, py + 58, string.upper(u.state), sr, sg, sb, 0.95)
+        -- balance debug: dodge cooldown, first shot delay, dodges, scatter
+        mark(px, py + 42, string.format("cd %.1f rdy %.2f dod %d sc %.0f",
+          u.dodge_cd or 0, u.first_shot_delay or 0, u.dodges or 0, u.scatter or 0),
+          0.85, 0.9, 1.0, 0.9)
+        -- target / cover-cycle debug: hold, lost timer, shared claims, firing
+        local cmark = u.cover and world.claim_count(u.team, u.id, "cover", u.cover.x, u.cover.y, 70) or 0
+        local pmark = u.peek_point and world.claim_count(u.team, u.id, "peek", u.peek_point.x, u.peek_point.y, 60) or 0
+        local imark = u.investigate and world.claim_count(u.team, u.id, "investigate", u.investigate.x, u.investigate.y, 80) or 0
+        mark(px, py + 26, string.format("tg %s lost %.1f hold %s cov %d pk %d inv %d %s",
+          u.has_target and "Y" or "-", u.lost_for or 0, u.cover_hold and "Y" or "n",
+          cmark, pmark, imark, u.shooting and "FIRE" or ""),
+          0.8, 1, 0.8, 0.85)
         -- route markers and route lines
         if u.route then
           for j = (u.route_idx or 1), #u.route do
@@ -378,6 +507,16 @@ local function draw_debug(self, now)
         end
       end
     end
+  end
+  mark(cam.x - 380, cam.y + 310, string.format(
+    "hide %d  peek %d  investig %d  strafe %d  combat %d  patrol %d  shooting %d",
+    counts.hide, counts.peek, counts.investigate, counts.strafe, counts.combat, counts.patrol, counts.shooting),
+    1, 1, 0.6, 0.95)
+  if not self.debug_counts_at then self.debug_counts_at = now + 5.0 end
+  if now >= self.debug_counts_at then
+    self.debug_counts_at = now + 5.0
+    print(string.format("[debug] bots: hide %d, peek %d, investigate %d, strafe %d, combat %d, patrol %d, shooting %d",
+      counts.hide, counts.peek, counts.investigate, counts.strafe, counts.combat, counts.patrol, counts.shooting))
   end
   for i = count + 1, self.debug_used do
     local id = self.debug_labels[i]
@@ -444,7 +583,7 @@ function update(self, dt)
     self.next_red_spawn = now + SPAWN_DELAY
   end
 
-  if world.match.running and not self.match_over then
+  if world.match.running and not self.match_over and not world.range_mode then
     red_alive = world.count_alive("red")
     local blue_alive = world.count_alive("blue")
     -- round ends when one team is wiped out (all spawned + dead)
@@ -464,6 +603,9 @@ function update(self, dt)
   world.match.wave = self.wave
   world.match.red_reserve = self.red_reserve + #self.pending_red
   world.match.blue_reserve = self.blue_reserve + #self.pending_blue
+  if world.range_mode then
+    range_log(self, now)
+  end
   draw_debug(self, now)
 end
 

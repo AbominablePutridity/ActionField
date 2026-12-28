@@ -14,7 +14,8 @@ M.bullets = {}               -- [go id] = {team, pos, dir, speed, alive}
 M.kill_feed = {}             -- list of {text, time}
 M.unit_names = {}           -- [unit id] = name (kept after death for kill attribution)
 M.stats = {}                -- persistent totals: [name] = {team, kills, deaths}
-M.round_stats = {}          -- current round: [name] = {kills, deaths}
+M.round_stats = {}            -- current round: [name] = {kills, deaths}
+M.claims = {}                 -- [team][unit_id] = {cover={x,y}, peek={x,y}, investigate={x,y}}
 M.base_state = {
   blue = { progress = 0, contested = false },
   red = { progress = 0, contested = false },
@@ -24,6 +25,8 @@ M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
 M.debug_bots = false       -- F4 debug overlay: routes, covers, LOS, states
+M.range_mode = false       -- F5 shooting range: 3 target bots + stats log
+M.range_stats = nil        -- { shots = n, hits = n } player accuracy in range mode
 M.final_victory = false
 M.player_inventory = nil
 M.buy_open = false
@@ -51,6 +54,7 @@ function M.clear_dynamic()
   M.bullets = {}
   M.kill_feed = {}
   M.round_stats = {}
+  M.claims = {}
   M.base_state = {
     blue = { progress = 0, contested = false },
     red = { progress = 0, contested = false },
@@ -76,6 +80,58 @@ end
 
 function M.remove_unit(id)
   M.units[id] = nil
+end
+
+-- ------------------------------------------------------------ team claims
+-- Bots reserve cover spots, peek spots and investigate points for their team,
+-- so that allies spread instead of crowding on one spot.
+local function team_claims(team)
+  local t = M.claims[team]
+  if not t then
+    t = {}
+    M.claims[team] = t
+  end
+  return t
+end
+
+function M.set_claim(team, id, kind, pos)
+  if not team or not id or not kind then return end
+  local t = team_claims(team)
+  local c = t[id]
+  if not c then
+    if not pos then return end
+    c = {}
+    t[id] = c
+  end
+  if pos then
+    c[kind] = { x = pos.x, y = pos.y }
+  else
+    c[kind] = nil
+    if next(c) == nil then t[id] = nil end
+  end
+end
+
+function M.clear_claims(team, id)
+  local t = M.claims[team]
+  if t then t[id] = nil end
+end
+
+-- Number of other bots of the team whose `kind` claim is within `radius`.
+function M.claim_count(team, self_id, kind, x, y, radius)
+  local t = M.claims[team]
+  if not t then return 0 end
+  local r2 = radius * radius
+  local n = 0
+  for id, c in pairs(t) do
+    if id ~= self_id then
+      local p = c[kind]
+      if p then
+        local dx, dy = p.x - x, p.y - y
+        if dx * dx + dy * dy <= r2 then n = n + 1 end
+      end
+    end
+  end
+  return n
 end
 
 function M.get_player()
@@ -294,10 +350,17 @@ function M.find_cover(from_pos, threat, max_dist, radius, opts)
   opts = opts or {}
   local require_path = opts.require_path ~= false
   local avoid_los = opts.avoid_los ~= false
+  local team, self_id = opts.team, opts.self_id
+  local shoot_range = opts.shoot_range
+  local claim_r = opts.claim_radius or 70
   local PRIORITY = { full = 1.0, half = 1.2, corner = 1.45 }
   local candidates = {}
   local off = HALF + radius + 6
   local max_d2 = max_dist * max_dist
+  local claimed_candidates = 0
+  -- the peek point lies within 62 px of the cover: keep the cover at least
+  -- that much closer to the threat so the bot can shoot from the peek spot
+  local max_cover_d2 = shoot_range and (shoot_range - 20 - 62) ^ 2 or nil
   for _, w in ipairs(map_data.covers or map_data.walls) do
     local ctype = w.cover_type or "full"
     local priority = PRIORITY[ctype] or 1.2
@@ -308,7 +371,9 @@ function M.find_cover(from_pos, threat, max_dist, radius, opts)
       local d2 = ex * ex + ey * ey
       if d2 < max_d2 then
         local tx, ty = px - threat.x, py - threat.y
-        if tx * tx + ty * ty > 130 * 130 and not circle_hits_wall(px, py, radius + 2) then
+        local d2t = tx * tx + ty * ty
+        local range_ok = (not max_cover_d2) or d2t <= max_cover_d2
+        if range_ok and d2t > 130 * 130 and not circle_hits_wall(px, py, radius + 2) then
           local p = vmath.vector3(px, py, 0)
           if not M.line_of_sight(p, threat) then
             local penalty = priority
@@ -329,7 +394,15 @@ function M.find_cover(from_pos, threat, max_dist, radius, opts)
                 if dot > 0.3 then penalty = penalty + 0.5 end
               end
             end
-            candidates[#candidates + 1] = { pos = p, score = d2 * penalty * penalty, ctype = ctype }
+            local shared = 0
+            if team then
+              shared = M.claim_count(team, self_id, "cover", px, py, claim_r)
+            end
+            if shared > 0 then claimed_candidates = claimed_candidates + 1 end
+            -- claimed spots cost more; a small random jitter spreads bots
+            local score = d2 * penalty * penalty * (1 + 1.6 * shared)
+            score = score * (0.87 + math.random() * 0.26)
+            candidates[#candidates + 1] = { pos = p, score = score, ctype = ctype, shared = shared }
           end
         end
       end
@@ -339,61 +412,134 @@ function M.find_cover(from_pos, threat, max_dist, radius, opts)
   table.sort(candidates, function(a, b) return a.score < b.score end)
   local fallback = nil
   local checked = 0
+  local tries = 0
   for _, c in ipairs(candidates) do
-    if checked >= 8 then break end
-    if not require_path then
-      return c.pos, c.ctype
-    end
-    checked = checked + 1
-    local path = map_data.find_path(from_pos.x, from_pos.y, c.pos.x, c.pos.y)
-    if path ~= nil then
-      if not avoid_los then return c.pos, c.ctype end
-      local crosses = false
-      for _, wp in ipairs(path) do
-        if M.line_of_sight(threat, wp) then crosses = true; break end
+    tries = tries + 1
+    if tries > 40 or checked >= 12 then break end
+    local peek_ok = true
+    if shoot_range then
+      local peek = M.find_peek(c.pos, threat, radius)
+      if not peek then
+        peek_ok = false
+      else
+        local pdx, pdy = peek.x - threat.x, peek.y - threat.y
+        peek_ok = (pdx * pdx + pdy * pdy) <= (shoot_range - 20) ^ 2
       end
-      if not crosses then return c.pos, c.ctype end
-      fallback = fallback or { pos = c.pos, ctype = c.ctype }
+    end
+    if peek_ok then
+      local meta = { shared = c.shared, claimed_candidates = claimed_candidates }
+      if not require_path then
+        return c.pos, c.ctype, meta
+      end
+      checked = checked + 1
+      local path = map_data.find_path(from_pos.x, from_pos.y, c.pos.x, c.pos.y)
+      if path ~= nil then
+        if not avoid_los then return c.pos, c.ctype, meta end
+        local crosses = false
+        for _, wp in ipairs(path) do
+          if M.line_of_sight(threat, wp) then crosses = true; break end
+        end
+        if not crosses then return c.pos, c.ctype, meta end
+        fallback = fallback or { pos = c.pos, ctype = c.ctype, meta = meta }
+      end
     end
   end
-  if fallback then return fallback.pos, fallback.ctype end
+  if fallback then return fallback.pos, fallback.ctype, fallback.meta end
   return nil
 end
 
 -- Spot near a cover point from which the bot can see the threat (peek out).
-function M.find_peek(cover, threat, radius)
+-- opts: team, self_id (spread from claimed peek spots), claim_radius,
+-- shoot_range (peek spot must be within shoot_range - 20 of the threat).
+function M.find_peek(cover, threat, radius, opts)
+  opts = opts or {}
+  local team, self_id = opts.team, opts.self_id
+  local claim_r = opts.claim_radius or 60
+  local shoot_range = opts.shoot_range
+  local max_d2 = shoot_range and (shoot_range - 20) ^ 2 or nil
   local dx, dy = threat.x - cover.x, threat.y - cover.y
   local d = math.sqrt(dx * dx + dy * dy)
   if d < 1 then return nil end
   local ux, uy = dx / d, dy / d
   local cands = {}
-  for i = 0, 7 do
-    local a = i * math.pi / 4
+  for i = 0, 11 do
+    local a = i * math.pi / 6
     cands[#cands + 1] = { cover.x + math.cos(a) * 62, cover.y + math.sin(a) * 62 }
+    cands[#cands + 1] = { cover.x + math.cos(a) * 50, cover.y + math.sin(a) * 50 }
   end
   cands[#cands + 1] = { cover.x + ux * 56, cover.y + uy * 56 }
-  cands[#cands + 1] = { cover.x - uy * 56 + ux * 24, cover.y + ux * 56 + uy * 24 }
-  cands[#cands + 1] = { cover.x + uy * 56 + ux * 24, cover.y - ux * 56 + uy * 24 }
-  local best, best_d2 = nil, nil
+  cands[#cands + 1] = { cover.x + ux * 70, cover.y + uy * 70 }
+  cands[#cands + 1] = { cover.x - uy * 62 + ux * 24, cover.y + ux * 62 + uy * 24 }
+  cands[#cands + 1] = { cover.x + uy * 62 + ux * 24, cover.y - ux * 62 + uy * 24 }
+  local best, best_score, best_shared = nil, nil, 0
   for _, c in ipairs(cands) do
     if c[1] > 40 and c[1] < map_data.WIDTH - 40 and c[2] > 40 and c[2] < map_data.HEIGHT - 40 then
       local ex, ey = c[1] - threat.x, c[2] - threat.y
-      if ex * ex + ey * ey > 110 * 110 and not circle_hits_wall(c[1], c[2], radius + 1) then
+      local td2 = ex * ex + ey * ey
+      local range_ok = (not max_d2) or td2 <= max_d2
+      if range_ok and td2 > 110 * 110 and not circle_hits_wall(c[1], c[2], radius + 1) then
         local d2 = (c[1] - cover.x) * (c[1] - cover.x) + (c[2] - cover.y) * (c[2] - cover.y)
-        if not best_d2 or d2 < best_d2 then
-          local p = vmath.vector3(c[1], c[2], 0)
-          if M.line_of_sight(p, threat) then
-            best, best_d2 = p, d2
+        local p = vmath.vector3(c[1], c[2], 0)
+        if M.line_of_sight(p, threat) then
+          local shared = 0
+          if team then
+            shared = M.claim_count(team, self_id, "peek", c[1], c[2], claim_r)
+          end
+          local score = (d2 + 1) * (1 + 1.5 * shared) * (0.87 + math.random() * 0.26)
+          if not best_score or score < best_score then
+            best, best_score, best_shared = p, score, shared
           end
         end
       end
     end
   end
-  return best
+  return best, best_shared
+end
+
+-- Spread point for "go and check the last seen spot": a walkable spot 80-150 px
+-- from the last seen position, away from points picked by other allies.
+function M.pick_investigate_point(center, radius, team, self_id, opts)
+  opts = opts or {}
+  local min_d = opts.min_dist or 80
+  local max_d = opts.max_dist or 150
+  local claim_r = opts.claim_radius or 80
+  radius = radius or 18
+  local min_d2, max_d2 = min_d * min_d, max_d * max_d
+  local margin = radius + 4
+  local best, best_score, best_shared = nil, nil, 0
+  for _, p in ipairs(map_data.floor_cells) do
+    if p.x > margin and p.x < map_data.WIDTH - margin and p.y > margin and p.y < map_data.HEIGHT - margin then
+      local dx, dy = p.x - center.x, p.y - center.y
+      local d2 = dx * dx + dy * dy
+      if d2 >= min_d2 and d2 <= max_d2 and not circle_hits_wall(p.x, p.y, radius) then
+        local shared = 0
+        if team then
+          shared = M.claim_count(team, self_id, "investigate", p.x, p.y, claim_r)
+        end
+        local score = shared * 1000 + math.random() * 400
+        if not best_score or score < best_score then
+          best, best_score, best_shared = p, score, shared
+        end
+      end
+    end
+  end
+  if not best then
+    best = M.nearest_floor_point(center.x, center.y)
+    if not best then return nil, 0, 0 end
+    if team then
+      best_shared = M.claim_count(team, self_id, "investigate", best.x, best.y, claim_r)
+    end
+  end
+  local dx, dy = best.x - center.x, best.y - center.y
+  return vmath.vector3(best.x, best.y, 0), best_shared, math.sqrt(dx * dx + dy * dy)
 end
 
 -- Dodge direction for an enemy bullet that is about to hit the unit.
+-- Lead time and padding are short: the bot reacts only when the bullet is close
+-- (a bullet at 1200 px/s is seen about 0.21 s before impact).
 -- Returns dx, dy (normalised) or nil, nil.
+local DODGE_LEAD = 0.18
+local DODGE_PAD = 40
 function M.dodge_dir(pos, team, radius)
   local dx, dy = 0, 0
   local found = false
@@ -401,11 +547,11 @@ function M.dodge_dir(pos, team, radius)
     if b.alive and b.team ~= team then
       local bx, by = b.pos.x - pos.x, b.pos.y - pos.y
       local d2 = bx * bx + by * by
-      local maxd = b.speed * 0.34 + 70 + 40
+      local maxd = b.speed * DODGE_LEAD + DODGE_PAD
       if d2 <= maxd * maxd then
         local rx, ry = -bx, -by
         local ahead = rx * b.dir.x + ry * b.dir.y
-        if ahead > 0 and ahead < b.speed * 0.34 + 70 then
+        if ahead > 0 and ahead < b.speed * DODGE_LEAD + DODGE_PAD then
           local perp = rx * (-b.dir.y) + ry * b.dir.x
           if math.abs(perp) < radius + 22 then
             local s = (perp >= 0) and 1 or -1

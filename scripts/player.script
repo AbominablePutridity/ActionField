@@ -152,6 +152,9 @@ local function fire(self, now, spread_override)
           })
       end
       weapon_system.consume_shot(inv, now)
+      if world.range_mode and world.range_stats then
+        world.range_stats.shots = world.range_stats.shots + 1
+      end
       weapon_system.add_recoil(inv, w, now)
       local flash_scale = (w.pellets > 1) and 1.4 or 1.0
       factory.create("#fx_factory", vmath.vector3(muzzle.x, muzzle.y, 3),
@@ -249,6 +252,16 @@ function init(self)
     self.inv = economy.new_inventory(nil, "pistol", false)
     world.player_inventory = self.inv
   end
+  -- new round: every owned weapon starts with a full magazine and reserve
+  -- (otherwise a small-ammo gun like the Remington stays empty and cannot fire)
+  for wname, wdef in pairs(weapon_data.weapons) do
+    if self.inv.owned and self.inv.owned[wname] and wdef.mag_size > 0 then
+      self.inv.ammo[wname] = wdef.mag_size
+      self.inv.reserve[wname] = wdef.reserve_max
+    end
+  end
+  self.inv.next_shot = 0
+  weapon_system.reset_recoil(self.inv)
   self.last_killer_name = nil
   self.last_weapon_name = nil
 
@@ -300,6 +313,7 @@ function update(self, dt)
     return
   end
 
+
   -- movement in screen axes (WASD)
   local mx, my = 0, 0
   if self.keys.d then mx = mx + 1 end
@@ -349,34 +363,39 @@ function update(self, dt)
   if not w.charge then self.charge_start = nil end
 
   -- shooting: charge weapons fire on release, automatic ones while held,
-  -- the rest once per click
-  if world.match.running and not world.menu_open and self.trigger then
+  -- the rest once per click (even if the click was shorter than one frame)
+  if world.match.running and not world.menu_open then
     if w.charge then
-      if not self.charge_start and weapon_system.can_shoot(self.inv, now) then
-        self.charge_start = now
+      if self.trigger then
+        if not self.charge_start and weapon_system.can_shoot(self.inv, now) then
+          self.charge_start = now
+        end
+        if self.charge_start then
+          self.charging = true
+          self.charge_spread = weapon_system.sniper_spread(w, now - self.charge_start)
+        end
+      elseif self.charge_start then
+        -- trigger released: fire with the cone width reached at this moment
+        if self.alive and weapon_system.can_shoot(self.inv, now) then
+          fire(self, now, weapon_system.sniper_spread(w, now - self.charge_start))
+        end
+        self.charge_start = nil
       end
-      if self.charge_start then
-        self.charging = true
-        self.charge_spread = weapon_system.sniper_spread(w, now - self.charge_start)
+    elseif w.auto then
+      if self.trigger and weapon_system.can_shoot(self.inv, now) then
+        fire(self, now)
       end
-    elseif w.auto or self.trigger_pressed then
+    elseif self.trigger_pressed then
       if weapon_system.can_shoot(self.inv, now) then
         fire(self, now)
-      elseif self.trigger_pressed and not self.inv.reloading then
+      elseif not self.inv.reloading then
         weapon_system.start_reload(self.inv, now)
       end
     end
-    self.trigger_pressed = false
   else
-    self.trigger_pressed = false
-    if self.charge_start then
-      -- trigger released: fire with the cone width reached at this moment
-      if self.alive and world.match.running and w.charge and weapon_system.can_shoot(self.inv, now) then
-        fire(self, now, weapon_system.sniper_spread(w, now - self.charge_start))
-      end
-      self.charge_start = nil
-    end
+    self.charge_start = nil
   end
+  self.trigger_pressed = false
 
   -- animation state: shooting > walking > idle
   if now >= self.shoot_anim_until then
