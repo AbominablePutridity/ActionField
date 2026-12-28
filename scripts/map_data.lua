@@ -21,7 +21,8 @@ M.grid = {}
 M.spawns = { blue = {}, red = {} }
 M.bases = {}
 M.items = {}
-M.walls = {}          -- { pos, variant }  variant: "wall" | "crate" | "car"
+M.walls = {}          -- { pos, variant, cover_type, open_side }  variant: "wall" | "crate" | "car"
+M.covers = {}         -- same entries; cover_type: "full" | "half" | "corner"
 M.wall_cells = {}     -- [row][col] = true, fast lookup for circle collisions
 M.floor_cells = {}    -- world positions of every walkable tile center
 M.walkable = {}       -- [row][col] = true for non-wall tiles (pathfinding grid)
@@ -61,6 +62,7 @@ function M.load(key)
   M.bases = {}
   M.items = {}
   M.walls = {}
+  M.covers = {}
   M.wall_cells = {}
   M.floor_cells = {}
   M.walkable = {}
@@ -87,7 +89,29 @@ function M.load(key)
         table.insert(M.items, { kind = ITEM_KIND[ch], pos = pos })
         M.walkable[row][col] = true
       elseif WALL_VARIANT[ch] then
-        table.insert(M.walls, { pos = pos, variant = WALL_VARIANT[ch] })
+        local cover_type = "full"
+        if ch == "c" then cover_type = "half"
+        elseif ch == "k" then cover_type = "corner" end
+        local open_side = nil
+        if cover_type == "corner" then
+          local function walk_at(rr, cc)
+            if rr < 1 or rr > #def.grid then return false end
+            local line = def.grid[rr]
+            if not line or cc < 1 or cc > #line then return false end
+            local ch2 = string.sub(line, cc, cc)
+            return ch2 ~= "" and not WALL_VARIANT[ch2]
+          end
+          if walk_at(row - 1, col) then open_side = "N"
+          elseif walk_at(row + 1, col) then open_side = "S"
+          elseif walk_at(row, col - 1) then open_side = "W"
+          elseif walk_at(row, col + 1) then open_side = "E" end
+        end
+        local wall = {
+          pos = pos, variant = WALL_VARIANT[ch],
+          cover_type = cover_type, open_side = open_side,
+        }
+        table.insert(M.walls, wall)
+        table.insert(M.covers, wall)
         M.wall_cells[row] = M.wall_cells[row] or {}
         M.wall_cells[row][col] = true
       else
@@ -113,6 +137,58 @@ function M.next_map(key, dir)
 end
 
 M.load(M.order[1])
+
+-- True when the world point is inside a non-wall tile.
+function M.is_walkable_point(x, y)
+  local col, row = M.cell_of(x, y)
+  return row >= 1 and row <= M.ROWS and col >= 1 and col <= M.COLS
+    and M.walkable[row] ~= nil and M.walkable[row][col] == true
+end
+
+-- BFS check of the walkable grid. Logs a warning for isolated cells.
+function M.check_connectivity()
+  local start_col, start_row = nil, nil
+  local total = 0
+  for row = 1, M.ROWS do
+    for col = 1, M.COLS do
+      if M.walkable[row] and M.walkable[row][col] then
+        total = total + 1
+        if not start_col then start_col, start_row = col, row end
+      end
+    end
+  end
+  if not start_col then
+    print("[map] WARNING: " .. tostring(M.key) .. " has no walkable cells")
+    return false, 0, 0
+  end
+  local seen = {}
+  local qc, qr = { start_col }, { start_row }
+  seen[start_row * 1000 + start_col] = true
+  local head, count = 1, 1
+  while head <= #qc do
+    local c, r = qc[head], qr[head]
+    head = head + 1
+    local steps = { { c + 1, r }, { c - 1, r }, { c, r + 1 }, { c, r - 1 } }
+    for _, s in ipairs(steps) do
+      local nc, nr = s[1], s[2]
+      if nr >= 1 and nr <= M.ROWS and nc >= 1 and nc <= M.COLS
+        and M.walkable[nr] and M.walkable[nr][nc] then
+        local key = nr * 1000 + nc
+        if not seen[key] then
+          seen[key] = true
+          qc[#qc + 1] = nc
+          qr[#qr + 1] = nr
+          count = count + 1
+        end
+      end
+    end
+  end
+  local isolated = total - count
+  if isolated > 0 then
+    print(string.format("[map] WARNING: %s has %d isolated walkable cells", tostring(M.key), isolated))
+  end
+  return isolated == 0, count, isolated
+end
 
 -- ------------------------------------------------------------------ pathfinding
 -- World position -> 1-based (col, row) cell (clamped to the grid).

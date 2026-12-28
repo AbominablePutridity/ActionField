@@ -42,3 +42,8 @@ embedded_components {
   type: "factory"
   data: "prototype: \"/main/blood.go\"\nload_dynamically: false\n"
 }
+embedded_components {
+  id: "debug_label_factory"
+  type: "factory"
+  data: "prototype: \"/main/label.go\"\nload_dynamically: false\n"
+}

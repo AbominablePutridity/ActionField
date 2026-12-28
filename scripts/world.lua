@@ -23,6 +23,7 @@ M.base_state = {
 M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
+M.debug_bots = false       -- F4 debug overlay: routes, covers, LOS, states
 M.final_victory = false
 M.player_inventory = nil
 M.buy_open = false
@@ -284,29 +285,79 @@ end
 -- ------------------------------------------------------------------ bot helpers
 local SIDES = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 
--- Cover point: a free spot right next to a wall that hides `from_pos` from
--- `threat` (the wall blocks the line of sight). Returns nil when none is found.
-function M.find_cover(from_pos, threat, max_dist, radius)
-  local best, best_d2 = nil, max_dist * max_dist
+-- Cover point: a free spot right next to a cover tile that hides `from_pos`
+-- from `threat` (the cover blocks the line of sight). Cover types: full has
+-- priority, half is acceptable, corner is acceptable with a penalty. A BFS
+-- path must reach the cover and (when possible) not cross the enemy's LOS.
+-- Returns the position and the cover type, or nil.
+function M.find_cover(from_pos, threat, max_dist, radius, opts)
+  opts = opts or {}
+  local require_path = opts.require_path ~= false
+  local avoid_los = opts.avoid_los ~= false
+  local PRIORITY = { full = 1.0, half = 1.2, corner = 1.45 }
+  local candidates = {}
   local off = HALF + radius + 6
-  for _, w in ipairs(map_data.walls) do
+  local max_d2 = max_dist * max_dist
+  for _, w in ipairs(map_data.covers or map_data.walls) do
+    local ctype = w.cover_type or "full"
+    local priority = PRIORITY[ctype] or 1.2
     for _, s in ipairs(SIDES) do
       local px = w.pos.x + s[1] * off
       local py = w.pos.y + s[2] * off
       local ex, ey = px - from_pos.x, py - from_pos.y
       local d2 = ex * ex + ey * ey
-      if d2 < best_d2 then
+      if d2 < max_d2 then
         local tx, ty = px - threat.x, py - threat.y
         if tx * tx + ty * ty > 130 * 130 and not circle_hits_wall(px, py, radius + 2) then
           local p = vmath.vector3(px, py, 0)
           if not M.line_of_sight(p, threat) then
-            best, best_d2 = p, d2
+            local penalty = priority
+            if ctype == "corner" and w.open_side then
+              -- corner: less useful when the open side faces the threat
+              local sx, sy = 0, 0
+              if w.open_side == "N" then sy = 1
+              elseif w.open_side == "S" then sy = -1
+              elseif w.open_side == "W" then sx = -1
+              else sx = 1 end
+              local ox = w.pos.x + sx * map_data.TILE - px
+              local oy = w.pos.y + sy * map_data.TILE - py
+              local od = math.sqrt(ox * ox + oy * oy)
+              local tdx, tdy = threat.x - px, threat.y - py
+              local tl = math.sqrt(tdx * tdx + tdy * tdy)
+              if od > 0 and tl > 0 then
+                local dot = (ox * tdx + oy * tdy) / (od * tl)
+                if dot > 0.3 then penalty = penalty + 0.5 end
+              end
+            end
+            candidates[#candidates + 1] = { pos = p, score = d2 * penalty * penalty, ctype = ctype }
           end
         end
       end
     end
   end
-  return best
+  if #candidates == 0 then return nil end
+  table.sort(candidates, function(a, b) return a.score < b.score end)
+  local fallback = nil
+  local checked = 0
+  for _, c in ipairs(candidates) do
+    if checked >= 8 then break end
+    if not require_path then
+      return c.pos, c.ctype
+    end
+    checked = checked + 1
+    local path = map_data.find_path(from_pos.x, from_pos.y, c.pos.x, c.pos.y)
+    if path ~= nil then
+      if not avoid_los then return c.pos, c.ctype end
+      local crosses = false
+      for _, wp in ipairs(path) do
+        if M.line_of_sight(threat, wp) then crosses = true; break end
+      end
+      if not crosses then return c.pos, c.ctype end
+      fallback = fallback or { pos = c.pos, ctype = c.ctype }
+    end
+  end
+  if fallback then return fallback.pos, fallback.ctype end
+  return nil
 end
 
 -- Spot near a cover point from which the bot can see the threat (peek out).
