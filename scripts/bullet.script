@@ -105,9 +105,22 @@ function update(self, dt)
     local step = self.vel * dt
     if step > 0.01 then
       local to = vmath.vector3(pos.x + self.dir.x * step, pos.y + self.dir.y * step, 0)
+      local n = nil
       local hits = physics.raycast(pos, to, { hash("walls") })
       if hits and #hits > 0 then
-        local n = hits[1].normal
+        n = hits[1].normal
+      else
+        -- grid backup: bounce off wall tiles even if the physics raycast missed
+        local c0, r0 = map_data.cell_of(pos.x, pos.y)
+        local c1, r1 = map_data.cell_of(to.x, to.y)
+        local wc = map_data.wall_cells[r1]
+        if wc and wc[c1] then
+          if c1 ~= c0 then n = vmath.vector3((c0 > c1) and 1 or -1, 0, 0) end
+          if r1 ~= r0 and n == nil then n = vmath.vector3(0, (r0 > r1) and 1 or -1, 0) end
+          if n == nil then n = vmath.vector3(-self.dir.x, -self.dir.y, 0) end
+        end
+      end
+      if n then
         local d = self.dir.x * n.x + self.dir.y * n.y
         self.dir = vmath.vector3(self.dir.x - 2 * d * n.x, self.dir.y - 2 * d * n.y, 0)
         self.vel = self.vel * 0.45
