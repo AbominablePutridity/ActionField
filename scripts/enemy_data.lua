@@ -16,6 +16,7 @@ local M = {}
 M.types = {
   runner = {
     hp = 62, speed = 175, radius = 18, scale = 0.95,
+    hits_to_kill = 4, knockback_resist = 1.0,
     weapon = "smg", dmg_scale = 0.45,
     view_range = 720, fov = 130, turn_speed = 8.5,
     reaction = 0.30, burst_min = 8, burst_max = 16, keep_distance = 260,
@@ -23,6 +24,7 @@ M.types = {
   },
   tank = {
     hp = 240, speed = 76, radius = 26, scale = 1.28,
+    hits_to_kill = 8, knockback_resist = 0.35,
     weapon = "machinegun", dmg_scale = 0.42,
     view_range = 760, fov = 110, turn_speed = 5.0,
     reaction = 0.45, burst_min = 15, burst_max = 35, keep_distance = 340,
@@ -30,6 +32,7 @@ M.types = {
   },
   shooter = {
     hp = 86, speed = 98, radius = 19, scale = 1.0,
+    hits_to_kill = 5, knockback_resist = 0.8,
     weapon = "rifle", dmg_scale = 0.50,
     view_range = 840, fov = 120, turn_speed = 7.0,
     reaction = 0.35, burst_min = 5, burst_max = 12, keep_distance = 330,

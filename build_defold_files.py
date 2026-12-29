@@ -130,7 +130,13 @@ def build():
                   collision("DYNAMIC", "enemy", ["walls"], "SPHERE", radius=20.0, locked=True))
     s += embedded("bullet_factory", "factory", factory("bullet.go"))
     s += embedded("fx_factory", "factory", factory("fx.go"))
+    s += embedded("corpse_factory", "factory", factory("corpse.go"))
     write("enemy.go", s)
+
+    # ---- corpse.go (light body left on the floor until the round ends)
+    s = script_comp("corpse", "/scripts/corpse.script")
+    s += embedded("sprite", "sprite", sprite("enemy_runner_dead"))
+    write("corpse.go", s)
 
     # ---- bullet.go
     s = script_comp("bullet", "/scripts/bullet.script")
@@ -179,6 +185,8 @@ def build():
     s += embedded("pickup_factory", "factory", factory("pickup.go"))
     s += embedded("player_factory", "factory", factory("player.go"))
     s += embedded("enemy_factory", "factory", factory("enemy.go"))
+    s += embedded("blood_factory", "factory", factory("blood.go"))
+    s += embedded("debug_label_factory", "factory", factory("label.go"))
     write("manager.go", s)
 
     # ---- menu.go (in-game menu GUI)

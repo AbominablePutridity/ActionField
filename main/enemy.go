@@ -33,6 +33,11 @@ embedded_components {
   data: "prototype: \"/main/fx.go\"\nload_dynamically: false\n"
 }
 embedded_components {
+  id: "corpse_factory"
+  type: "factory"
+  data: "prototype: \"/main/corpse.go\"\nload_dynamically: false\n"
+}
+embedded_components {
   id: "label_factory"
   type: "factory"
   data: "prototype: \"/main/label.go\"\nload_dynamically: false\n"

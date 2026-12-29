@@ -7,6 +7,7 @@ local world = require("scripts.world")
 local weapon_system = require("scripts.weapon_system")
 local weapon_data = require("scripts.weapon_data")
 local economy = require("scripts.economy")
+local damage_fx = require("scripts.damage_fx")
 
 local WEAPON_DISPLAY = {}
 for k, w in pairs(weapon_data.weapons) do
@@ -23,10 +24,14 @@ local function set_tint(self, r, g, b, a)
   go.set("#weapon_sprite", "tint", vmath.vector4(1, 1, 1, a))
 end
 
-local function play_anim(self, name)
-  if self.anim ~= name then
-    self.anim = name
-    sprite.play_flipbook("#sprite", hash(name))
+-- Plays `name`, or its wounded variant for the current wound stage.
+-- force = true restarts the animation (every shot restarts player_shoot).
+local function play_anim(self, name, force)
+  self.base_anim = name
+  local anim = damage_fx.anim_for(name, self.wound_stage or 0)
+  if force or self.anim ~= anim then
+    self.anim = anim
+    sprite.play_flipbook("#sprite", hash(anim))
   end
 end
 
@@ -124,7 +129,9 @@ local function fire(self, now, spread_override)
         if dist <= w.range + u.radius then
           local dot = (dx * ax + dy * ay) / math.max(dist, 0.001)
           if dot > 0.35 then
-            msg.post(u.url, "take_damage", { amount = w.damage, from = pos, shooter = self.unit_id, weapon = w.name })
+            local nx, ny = dx / math.max(dist, 0.001), dy / math.max(dist, 0.001)
+            msg.post(u.url, "take_damage", { amount = w.damage, from = pos, shooter = self.unit_id, weapon = w.name,
+              dir_x = nx, dir_y = ny, knock = w.knockback or 0 })
             factory.create("#fx_factory", vmath.vector3((pos.x + u.pos.x) * 0.5, (pos.y + u.pos.y) * 0.5, 3),
               vmath.quat_rotation_z(math.random() * 6.28), { anim = hash("hit_spark") })
           end
@@ -179,15 +186,25 @@ local function fire(self, now, spread_override)
     end
   end
 
-  -- recoil animation (restarted on every shot)
+  -- recoil animation (restarted on every shot, wounded variant when hurt)
   self.shoot_anim_until = now + 0.14
-  self.anim = "player_shoot"
-  sprite.play_flipbook("#sprite", hash("player_shoot"))
+  play_anim(self, "player_shoot", true)
 
   -- auto reload when the magazine is empty
   if w.mag_size > 0 and inv.ammo[inv.current] < weapon_system.ammo_per_shot(w) then
     weapon_system.start_reload(inv, now)
   end
+end
+
+local function show_player_dead(self)
+  if self.death_dead then return end
+  self.death_dead = true
+  self.death_kb_left = 0
+  local dead = self.death_dead_name or damage_fx.dead_anim("player")
+  self.anim = dead
+  self.base_anim = dead
+  damage_fx.log_death_play("Player", dead)
+  sprite.play_flipbook("#sprite", hash(dead))
 end
 
 local function die(self)
@@ -196,10 +213,49 @@ local function die(self)
   self.trigger_pressed = false
   self.charge_start = nil
   self.charging = false
+  self.kb_vx, self.kb_vy = 0, 0
   self.keys.w, self.keys.a, self.keys.s, self.keys.d = false, false, false, false
-  set_tint(self, 0.35, 0.35, 0.35, 0.55)
   local unit = world.units[self.unit_id]
   if unit then unit.alive = false end
+  -- the object stays (camera / spectate need it): play a top-down death
+  -- animation, then hold the lying frame; a strong hit throws the body back
+  go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
+  go.set("#weapon_sprite", "tint", vmath.vector4(1, 1, 1, 0))
+  local hx, hy = self.last_hit_dir_x, self.last_hit_dir_y
+  local variant = damage_fx.pick_death_variant(self.last_knock, hx, hy, self.aim_angle)
+  local rot = damage_fx.death_rotation(variant, hx, hy, self.aim_angle)
+  go.set_rotation(vmath.quat_rotation_z(rot))
+  local fall = damage_fx.fall_anim("player", variant)
+  local dead = damage_fx.dead_anim("player", variant)
+  self.death_dead_name = dead
+  damage_fx.log_death_choice("Player", "player", variant, fall, damage_fx.anim_exists(fall))
+  self.death_dead = false
+  self.death_fall_done = false
+  self.death_kb_left, self.death_kb_total, self.death_kb_elapsed = 0, 0, 0
+  if variant == "knock_back_fly" then
+    local l = 0
+    if hx and hy then l = math.sqrt(hx * hx + hy * hy) end
+    if l > 0.001 then
+      self.death_kb_ux, self.death_kb_uy = hx / l, hy / l
+    else
+      -- no hit direction stored: throw the body forward from the aim direction
+      self.death_kb_ux, self.death_kb_uy = math.cos(self.aim_angle or 0), math.sin(self.aim_angle or 0)
+    end
+    self.death_kb_total = damage_fx.KNOCK_DISTANCE
+    self.death_kb_left = self.death_kb_total
+  end
+  self.anim = fall
+  self.base_anim = fall
+  if fall == dead then
+    show_player_dead(self)
+  else
+    damage_fx.log_death_play("Player", fall)
+    sprite.play_flipbook("#sprite", hash(fall), function(self, message_id, message, sender)
+      if self.alive then return end
+      self.death_fall_done = true
+      if (self.death_kb_left or 0) <= 0 then show_player_dead(self) end
+    end, {playback_rate = 0.75})
+  end
   msg.post(world.manager_url, "unit_died", {
     team = "blue", kind = "player", name = "Player",
     killer_name = self.last_killer_name, weapon_name = self.last_weapon_name,
@@ -215,8 +271,19 @@ local function respawn(self, pos)
   self.charging = false
   self.invulnerable_until = self.time + RESPAWN_INVULN
   self.vel_x, self.vel_y = 0, 0
+  self.kb_vx, self.kb_vy = 0, 0
+  self.wound_stage = 0
+  self.flash_until = 0
+  self.death_dead = false
+  self.death_fall_done = false
+  self.death_kb_left, self.death_kb_total, self.death_kb_elapsed = 0, 0, 0
+  self.last_hit_dir_x, self.last_hit_dir_y = nil, nil
+  self.last_knock = 0
   weapon_system.reset_recoil(self.inv)
   set_tint(self, 1, 1, 1, 1)
+  self.anim = nil
+  self.base_anim = nil
+  play_anim(self, "player_idle")
   local unit = world.units[self.unit_id]
   if unit then
     unit.pos = vmath.vector3(pos.x, pos.y, 0)
@@ -235,6 +302,14 @@ function init(self)
   self.time = 0
   self.invulnerable_until = 0
   self.flash_until = 0
+  self.wound_stage = 0
+  self.kb_vx, self.kb_vy = 0, 0
+  self.death_dead = false
+  self.death_fall_done = false
+  self.death_kb_left, self.death_kb_total, self.death_kb_elapsed = 0, 0, 0
+  self.last_hit_dir_x, self.last_hit_dir_y = nil, nil
+  self.last_knock = 0
+  self.base_anim = nil
   self.shoot_anim_until = 0
   self.anim = nil
   self.weapon_anim = nil
@@ -315,6 +390,30 @@ function update(self, dt)
   end
 
   if not self.alive then
+    -- knock_back_2m: the body slides ~2 m along the hit direction, walls stop it
+    if (self.death_kb_left or 0) > 0 then
+      local kdt = math.min(dt, 0.05)
+      self.death_kb_elapsed = (self.death_kb_elapsed or 0) + kdt
+      local t = math.min(1, self.death_kb_elapsed / damage_fx.KNOCK_TIME)
+      local speed = (self.death_kb_total / damage_fx.KNOCK_TIME) * (1 - t) * (1 - t) * 2.2
+      local step = math.min(self.death_kb_left, speed * kdt)
+      if step > 0.001 then
+        local np = world.move_unit(pos, self.death_kb_ux * step, self.death_kb_uy * step, PLAYER_RADIUS)
+        local moved = math.abs(np.x - pos.x) + math.abs(np.y - pos.y)
+        if moved > 0.001 then
+          go.set_position(vmath.vector3(np.x, np.y, pos.z))
+          pos = np
+          if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+        end
+        self.death_kb_left = self.death_kb_left - step
+        if moved < step * 0.25 then self.death_kb_left = 0 end
+      else
+        self.death_kb_left = 0
+      end
+      if self.death_kb_left <= 0 and (self.death_fall_done or self.death_kb_elapsed >= damage_fx.KNOCK_TIME) then
+        show_player_dead(self)
+      end
+    end
     update_hud(self)
     return
   end
@@ -352,6 +451,18 @@ function update(self, dt)
     end
   end
   moving = sv > 40
+
+  -- knockback from hits: short push that slides along walls via world.move_unit
+  if self.kb_vx ~= 0 or self.kb_vy ~= 0 then
+    local kdt = math.min(dt, 0.05)
+    local np = world.move_unit(pos, self.kb_vx * kdt, self.kb_vy * kdt, PLAYER_RADIUS)
+    if np.x ~= pos.x or np.y ~= pos.y then
+      go.set_position(vmath.vector3(np.x, np.y, pos.z))
+      pos = np
+      if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+    end
+    damage_fx.decay_knock(self, kdt)
+  end
 
   -- aim at the cursor (camera.script converts mouse position to world space)
   local target = world.mouse.world
@@ -529,10 +640,23 @@ function on_message(self, message_id, message, sender)
     self.hp = self.hp - amount
     self.flash_until = self.time + 0.1
     go.set("#sprite", "tint", vmath.vector4(1.8, 0.3, 0.3, 1))
+    -- remember the hit direction / force BEFORE the death check: die() uses
+    -- them to pick the death variant, the rotation and the knock-back throw
+    if message.dir_x and message.dir_y then
+      self.last_hit_dir_x, self.last_hit_dir_y = message.dir_x, message.dir_y
+    end
+    self.last_knock = message.knock or 0
     if self.hp <= 0 then
       self.hp = 0
       die(self)
+      return
     end
+    -- wound stage: armor and helmet add effective HP, so wounds progress slower
+    self.wound_stage = damage_fx.player_stage(self.hp, self.max_hp, self.armor, self.helmet)
+    -- knockback along the hit direction
+    damage_fx.add_knock(self, message.dir_x, message.dir_y, message.knock, damage_fx.PLAYER_KNOCK_RESIST)
+    -- switch to the wounded sprite of the current animation right away
+    play_anim(self, self.base_anim or "player_idle")
   elseif message_id == hash("respawn") then
     respawn(self, message.pos)
   end

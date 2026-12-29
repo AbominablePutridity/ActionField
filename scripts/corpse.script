@@ -1,0 +1,126 @@
+-- Light corpse object: no AI, no shooting, no collision. Plays a top-down
+-- death animation once (a missing name falls back to the lying frame, never to
+-- a standing sprite), then holds the lying frame until the round ends.
+-- knock_back_fly: the body is thrown ~2 m along dir_x/dir_y; the move goes
+-- through world.move_unit, so walls and covers stop the body. The lying frame
+-- plays only after the fall clip has ended (or after the throw time is over).
+-- Lifecycle (limit / round cleanup) is tracked in world.corpses.
+go.property("fall_anim", hash("enemy_runner_dead"))
+go.property("dead_anim", hash("enemy_runner_dead"))
+go.property("scale", 1.0)
+go.property("stage", 0)
+go.property("dir_x", 0.0)
+go.property("dir_y", 0.0)
+go.property("knock_dist", 0.0)
+go.property("knock_time", 0.45)
+
+local world = require("scripts.world")
+local damage_fx = require("scripts.damage_fx")
+
+local CORPSE_RADIUS = 12
+
+local function play_dead(self)
+  if self.dead_done then return end
+  self.dead_done = true
+  self.knock_left = 0
+  damage_fx.log_death_play("corpse", self.dead_name)
+  sprite.play_flipbook("#sprite", hash(self.dead_name))
+end
+
+function init(self)
+  self.url = msg.url()
+  world.add_corpse(self.url)
+  local s = self.scale
+  go.set("#sprite", "scale", vmath.vector3(s, s, 1))
+  -- heavier wounds leave a slightly darker body
+  local d = 0.1 * (self.stage or 0)
+  go.set("#sprite", "tint", vmath.vector4(1, 1 - d, 1 - d, 1))
+
+  -- explicit animation check: never fall back to a standing animation
+  local dead = damage_fx.anim_name(self.dead_anim)
+  if not dead then
+    local w = string.format("[corpse] dead animation '%s' is not in the atlas; using enemy_runner_dead",
+      tostring(self.dead_anim))
+    print(w)
+    dead = "enemy_runner_dead"
+  end
+  self.dead_name = dead
+  local fall = damage_fx.anim_name(self.fall_anim)
+  if not fall then
+    local w = string.format("[corpse] fall animation '%s' is not in the atlas; using lying frame %s",
+      tostring(self.fall_anim), tostring(dead))
+    print(w)
+    fall = dead
+  end
+  self.dead_done = false
+  self.fall_done = false
+
+  -- knock-back move (only for the thrown variant; dir is normalised)
+  local dlen = math.sqrt((self.dir_x or 0) ^ 2 + (self.dir_y or 0) ^ 2)
+  local dist = self.knock_dist or 0
+  self.knock_time = math.max(0.1, self.knock_time or 0.45)
+  self.knock_elapsed = 0
+  if dist > 0 and dlen > 0.001 then
+    self.knock_left = dist
+    self.knock_ux, self.knock_uy = self.dir_x / dlen, self.dir_y / dlen
+  else
+    self.knock_left = 0
+  end
+
+  if damage_fx.DEBUG_DEATH then
+    local line = string.format("[corpse] KEY hash fall_anim=%s -> '%s' (exists=%s) | dead_anim=%s -> '%s' | knock_dist=%.0f",
+      tostring(self.fall_anim), tostring(fall), tostring(damage_fx.anim_exists(fall)),
+      tostring(self.dead_anim), tostring(dead), self.knock_dist or 0)
+    print(line)
+  end
+
+  if fall == self.dead_name then
+    -- no fall animation: show the lying frame at once
+    play_dead(self)
+    return
+  end
+  damage_fx.log_death_play("corpse", fall)
+  self.fall_name = fall
+  sprite.play_flipbook("#sprite", hash(fall), function(self, message_id, message, sender)
+    self.fall_done = true
+    -- for a thrown body the move finishes in update(); then the lying frame plays
+    if self.knock_left <= 0 then
+      play_dead(self)
+    end
+  end, {playback_rate = 0.75})
+end
+
+function update(self, dt)
+  if self.dead_done then return end
+  dt = math.min(dt, 0.05)
+  if (self.knock_left or 0) > 0 then
+    self.knock_elapsed = (self.knock_elapsed or 0) + dt
+    local t = math.min(1, self.knock_elapsed / self.knock_time)
+    -- ease-out speed: fast off the hit, slow at the end
+    local speed = (self.knock_dist / self.knock_time) * (1 - t) * (1 - t) * 2.2
+    local step = math.min(self.knock_left, speed * dt)
+    if step > 0.001 then
+      local pos = go.get_position()
+      local np = world.move_unit(pos, self.knock_ux * step, self.knock_uy * step, CORPSE_RADIUS)
+      local moved = math.abs(np.x - pos.x) + math.abs(np.y - pos.y)
+      if moved > 0.001 then
+        go.set_position(vmath.vector3(np.x, np.y, pos.z))
+      end
+      self.knock_left = self.knock_left - step
+      -- stopped by a wall / cover: the body lands where it hit the obstacle
+      if moved < step * 0.25 then
+        self.knock_left = 0
+      end
+    else
+      self.knock_left = 0
+    end
+  end
+  -- hold the fall clip until it ends or the throw time is over; then lie down
+  if self.knock_left <= 0 and (self.fall_done or self.knock_elapsed >= self.knock_time) then
+    play_dead(self)
+  end
+end
+
+function final(self)
+  world.remove_corpse(self.url)
+end

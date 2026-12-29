@@ -21,8 +21,10 @@ local map_data = require("scripts.map_data")
 local weapon_data = require("scripts.weapon_data")
 
 local WEAPON_DISPLAY = {}
+local KNOCKBACK = {}
 for k, w in pairs(weapon_data.weapons) do
   WEAPON_DISPLAY[hash(k)] = w.name
+  KNOCKBACK[hash(k)] = w.knockback or 0
 end
 
 local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
@@ -79,7 +81,8 @@ end
 
 local function explode(self)
   local pos = go.get_position()
-  world.damage_area(pos, self.area, self.damage, self.team_name, self.shooter, WEAPON_DISPLAY[self.weapon] or "Grenade")
+  world.damage_area(pos, self.area, self.damage, self.team_name, self.shooter,
+    WEAPON_DISPLAY[self.weapon] or "Grenade", KNOCKBACK[self.weapon] or 0)
   spawn_fx(pos, 0, hash("explosion"), self.area / 80)
   go.delete()
 end
@@ -170,7 +173,8 @@ function update(self, dt)
   local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, weapon_data.tuning.hit_pad)
   if unit and unit_t <= wall_t then
     local hit_dist = (self.traveled or 0) + unit_t
-    msg.post(unit.url, "take_damage", { amount = self.damage * distance_falloff(self, hit_dist), from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet" })
+    msg.post(unit.url, "take_damage", { amount = self.damage * distance_falloff(self, hit_dist), from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet",
+      dir_x = self.dir.x, dir_y = self.dir.y, knock = KNOCKBACK[self.weapon] or 0 })
     spawn_fx(unit_point, self.angle + math.random() * 3.0, hash("hit_spark"), 1.0)
     unregister(self)
     go.delete()

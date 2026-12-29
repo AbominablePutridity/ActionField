@@ -377,3 +377,1266 @@ animations {
   fps: 14
   playback: PLAYBACK_ONCE_FORWARD
 }
+
+animations {
+  id: "player_walk_w1"
+  images {
+    image: "/assets/images/player_walk_1_w1.png"
+  }
+  images {
+    image: "/assets/images/player_walk_2_w1.png"
+  }
+  images {
+    image: "/assets/images/player_walk_3_w1.png"
+  }
+  images {
+    image: "/assets/images/player_walk_4_w1.png"
+  }
+  fps: 10
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_walk_w2"
+  images {
+    image: "/assets/images/player_walk_1_w2.png"
+  }
+  images {
+    image: "/assets/images/player_walk_2_w2.png"
+  }
+  images {
+    image: "/assets/images/player_walk_3_w2.png"
+  }
+  images {
+    image: "/assets/images/player_walk_4_w2.png"
+  }
+  fps: 10
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_idle_w1"
+  images {
+    image: "/assets/images/player_idle_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_idle_w2"
+  images {
+    image: "/assets/images/player_idle_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_knees_fall_dead"
+  images {
+    image: "/assets/images/player_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_knock_back_fly_dead"
+  images {
+    image: "/assets/images/player_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_side_fall_dead"
+  images {
+    image: "/assets/images/player_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_crawl_collapse_dead"
+  images {
+    image: "/assets/images/player_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_knees_fall"
+  images {
+    image: "/assets/images/player_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/player_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/player_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/player_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "player_knock_back_fly"
+  images {
+    image: "/assets/images/player_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/player_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/player_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/player_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "player_side_fall"
+  images {
+    image: "/assets/images/player_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/player_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/player_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/player_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "player_crawl_collapse"
+  images {
+    image: "/assets/images/player_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/player_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/player_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/player_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/player_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/player_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "player_dead"
+  images {
+    image: "/assets/images/player_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_walk_w1"
+  images {
+    image: "/assets/images/enemy_runner_1_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_2_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_3_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_4_w1.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_walk_w2"
+  images {
+    image: "/assets/images/enemy_runner_1_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_2_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_3_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_4_w2.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_idle_w1"
+  images {
+    image: "/assets/images/enemy_runner_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_idle_w2"
+  images {
+    image: "/assets/images/enemy_runner_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_knees_fall_dead"
+  images {
+    image: "/assets/images/enemy_runner_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_knock_back_fly_dead"
+  images {
+    image: "/assets/images/enemy_runner_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_side_fall_dead"
+  images {
+    image: "/assets/images/enemy_runner_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_crawl_collapse_dead"
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_runner_knees_fall"
+  images {
+    image: "/assets/images/enemy_runner_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_runner_knock_back_fly"
+  images {
+    image: "/assets/images/enemy_runner_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_runner_side_fall"
+  images {
+    image: "/assets/images/enemy_runner_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_runner_crawl_collapse"
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/enemy_runner_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_runner_dead"
+  images {
+    image: "/assets/images/enemy_runner_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_walk_w1"
+  images {
+    image: "/assets/images/enemy_tank_1_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_2_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_3_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_4_w1.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_walk_w2"
+  images {
+    image: "/assets/images/enemy_tank_1_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_2_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_3_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_4_w2.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_idle_w1"
+  images {
+    image: "/assets/images/enemy_tank_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_idle_w2"
+  images {
+    image: "/assets/images/enemy_tank_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_knees_fall_dead"
+  images {
+    image: "/assets/images/enemy_tank_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_knock_back_fly_dead"
+  images {
+    image: "/assets/images/enemy_tank_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_side_fall_dead"
+  images {
+    image: "/assets/images/enemy_tank_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_crawl_collapse_dead"
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_tank_knees_fall"
+  images {
+    image: "/assets/images/enemy_tank_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_tank_knock_back_fly"
+  images {
+    image: "/assets/images/enemy_tank_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_tank_side_fall"
+  images {
+    image: "/assets/images/enemy_tank_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_tank_crawl_collapse"
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/enemy_tank_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_tank_dead"
+  images {
+    image: "/assets/images/enemy_tank_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_walk_w1"
+  images {
+    image: "/assets/images/enemy_shooter_1_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_2_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_3_w1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_4_w1.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_walk_w2"
+  images {
+    image: "/assets/images/enemy_shooter_1_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_2_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_3_w2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_4_w2.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_idle_w1"
+  images {
+    image: "/assets/images/enemy_shooter_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_idle_w2"
+  images {
+    image: "/assets/images/enemy_shooter_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_knees_fall_dead"
+  images {
+    image: "/assets/images/enemy_shooter_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_knock_back_fly_dead"
+  images {
+    image: "/assets/images/enemy_shooter_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_side_fall_dead"
+  images {
+    image: "/assets/images/enemy_shooter_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_crawl_collapse_dead"
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_knees_fall"
+  images {
+    image: "/assets/images/enemy_shooter_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_knock_back_fly"
+  images {
+    image: "/assets/images/enemy_shooter_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_side_fall"
+  images {
+    image: "/assets/images/enemy_shooter_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_crawl_collapse"
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/enemy_shooter_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "enemy_shooter_dead"
+  images {
+    image: "/assets/images/enemy_shooter_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_walk_w1"
+  images {
+    image: "/assets/images/ally_runner_1_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_2_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_3_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_4_w1.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_walk_w2"
+  images {
+    image: "/assets/images/ally_runner_1_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_2_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_3_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_4_w2.png"
+  }
+  fps: 12
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_idle_w1"
+  images {
+    image: "/assets/images/ally_runner_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_idle_w2"
+  images {
+    image: "/assets/images/ally_runner_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_knees_fall_dead"
+  images {
+    image: "/assets/images/ally_runner_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_knock_back_fly_dead"
+  images {
+    image: "/assets/images/ally_runner_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_side_fall_dead"
+  images {
+    image: "/assets/images/ally_runner_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_crawl_collapse_dead"
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_runner_knees_fall"
+  images {
+    image: "/assets/images/ally_runner_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_runner_knock_back_fly"
+  images {
+    image: "/assets/images/ally_runner_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_runner_side_fall"
+  images {
+    image: "/assets/images/ally_runner_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_runner_crawl_collapse"
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/ally_runner_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_runner_dead"
+  images {
+    image: "/assets/images/ally_runner_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_walk_w1"
+  images {
+    image: "/assets/images/ally_tank_1_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_2_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_3_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_4_w1.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_walk_w2"
+  images {
+    image: "/assets/images/ally_tank_1_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_2_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_3_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_4_w2.png"
+  }
+  fps: 6
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_idle_w1"
+  images {
+    image: "/assets/images/ally_tank_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_idle_w2"
+  images {
+    image: "/assets/images/ally_tank_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_knees_fall_dead"
+  images {
+    image: "/assets/images/ally_tank_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_knock_back_fly_dead"
+  images {
+    image: "/assets/images/ally_tank_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_side_fall_dead"
+  images {
+    image: "/assets/images/ally_tank_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_crawl_collapse_dead"
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_tank_knees_fall"
+  images {
+    image: "/assets/images/ally_tank_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_tank_knock_back_fly"
+  images {
+    image: "/assets/images/ally_tank_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_tank_side_fall"
+  images {
+    image: "/assets/images/ally_tank_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_tank_crawl_collapse"
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/ally_tank_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_tank_dead"
+  images {
+    image: "/assets/images/ally_tank_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_walk_w1"
+  images {
+    image: "/assets/images/ally_shooter_1_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_2_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_3_w1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_4_w1.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_walk_w2"
+  images {
+    image: "/assets/images/ally_shooter_1_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_2_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_3_w2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_4_w2.png"
+  }
+  fps: 8
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_idle_w1"
+  images {
+    image: "/assets/images/ally_shooter_1_w1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_idle_w2"
+  images {
+    image: "/assets/images/ally_shooter_1_w2.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_knees_fall_dead"
+  images {
+    image: "/assets/images/ally_shooter_knees_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_knock_back_fly_dead"
+  images {
+    image: "/assets/images/ally_shooter_knock_back_fly_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_side_fall_dead"
+  images {
+    image: "/assets/images/ally_shooter_side_fall_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_crawl_collapse_dead"
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "ally_shooter_knees_fall"
+  images {
+    image: "/assets/images/ally_shooter_knees_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knees_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knees_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knees_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_shooter_knock_back_fly"
+  images {
+    image: "/assets/images/ally_shooter_knock_back_fly_1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knock_back_fly_2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knock_back_fly_3.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_knock_back_fly_4.png"
+  }
+  fps: 12
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_shooter_side_fall"
+  images {
+    image: "/assets/images/ally_shooter_side_fall_1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_side_fall_2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_side_fall_3.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_side_fall_4.png"
+  }
+  fps: 9
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_shooter_crawl_collapse"
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_1.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_2.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_3.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_4.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_5.png"
+  }
+  images {
+    image: "/assets/images/ally_shooter_crawl_collapse_6.png"
+  }
+  fps: 8
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "ally_shooter_dead"
+  images {
+    image: "/assets/images/ally_shooter_dead_1.png"
+  }
+  fps: 1
+  playback: PLAYBACK_LOOP_FORWARD
+}
+
+animations {
+  id: "player_shoot_w1"
+  images {
+    image: "/assets/images/player_shoot_1_w1.png"
+  }
+  images {
+    image: "/assets/images/player_shoot_2_w1.png"
+  }
+  fps: 14
+  playback: PLAYBACK_ONCE_FORWARD
+}
+
+animations {
+  id: "player_shoot_w2"
+  images {
+    image: "/assets/images/player_shoot_1_w2.png"
+  }
+  images {
+    image: "/assets/images/player_shoot_2_w2.png"
+  }
+  fps: 14
+  playback: PLAYBACK_ONCE_FORWARD
+}

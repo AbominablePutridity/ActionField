@@ -23,6 +23,7 @@ go.property("dmg_scale", 1.0)
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
 local enemy_data = require("scripts.enemy_data")
+local damage_fx = require("scripts.damage_fx")
 local weapon_data = require("scripts.weapon_data")
 local WEAPON_DISPLAY = {}
 for k, w in pairs(weapon_data.weapons) do WEAPON_DISPLAY[hash(k)] = w.name end
@@ -278,6 +279,10 @@ function init(self)
   self.angle = (self.team_name == "red") and math.pi or 0
   self.fov_half = math.rad(self.cfg.fov) * 0.5
   self.flash_until = 0
+  self.wound_stage = 0
+  self.kb_vx, self.kb_vy = 0, 0
+  self.last_hit_dir_x, self.last_hit_dir_y = nil, nil
+  self.last_knock = 0
 
   -- weapon state
   self.ammo = self.gun.mag_size
@@ -396,7 +401,8 @@ function init(self)
   local s = self.cfg.scale
   go.set("#sprite", "scale", vmath.vector3(s, s, 1))
   local prefix = (self.team_name == "red") and "enemy_" or "ally_"
-  sprite.play_flipbook("#sprite", hash(prefix .. self.type_name .. "_walk"))
+  self.base_anim = prefix .. self.type_name .. "_walk"
+  sprite.play_flipbook("#sprite", hash(self.base_anim))
   sprite.play_flipbook("#weapon_sprite", hash(self.gun.sprite))
   go.set_rotation(vmath.quat_rotation_z(self.angle))
   set_tint(self, 1, 1, 1, 1)
@@ -442,6 +448,38 @@ local function die(self)
     { anim = hash("hit_spark"), scale = 1.3 })
   world.clear_claims(self.team_name, self.unit_id)
   msg.post(world.manager_url, "unit_died", { team = self.team_name, kind = self.type_name, name = self.name, killer_name = self.last_killer_name, weapon_name = self.last_weapon_name })
+  -- light corpse object: plays one of the top-down death animations, then holds
+  -- the lying frame until round end. A strong hit throws the body ~2 m back.
+  local prefix = damage_fx.unit_prefix(self.team_name, self.type_name)
+  local hx, hy = self.last_hit_dir_x, self.last_hit_dir_y
+  local variant = damage_fx.pick_death_variant(self.last_knock, hx, hy, self.angle)
+  local rot = damage_fx.death_rotation(variant, hx, hy, self.angle)
+  local fall_name = damage_fx.fall_anim(prefix, variant)
+  local dead_name = damage_fx.dead_anim(prefix, variant)
+  damage_fx.log_death_choice(self.name, prefix, variant, fall_name, damage_fx.anim_exists(fall_name))
+  local dx, dy, kdist = 0, 0, 0
+  if variant == "knock_back_fly" then
+    local l = 0
+    if hx and hy then l = math.sqrt(hx * hx + hy * hy) end
+    if l > 0.001 then
+      dx, dy = hx / l, hy / l
+    else
+      -- no hit direction stored: throw the body forward from its facing
+      dx, dy = math.cos(self.angle or 0), math.sin(self.angle or 0)
+      local l2 = math.sqrt(dx * dx + dy * dy)
+      if l2 > 0.001 then dx, dy = dx / l2, dy / l2 end
+    end
+    -- heavier units are thrown a shorter distance
+    kdist = damage_fx.KNOCK_DISTANCE * (0.5 + 0.5 * (self.cfg.knockback_resist or 1.0))
+  end
+  local cid = factory.create("#corpse_factory", vmath.vector3(pos.x, pos.y, 1), vmath.quat_rotation_z(rot), {
+    fall_anim = hash(fall_name),
+    dead_anim = hash(dead_name),
+    scale = self.cfg.scale,
+    stage = self.wound_stage or 0,
+    dir_x = dx, dir_y = dy, knock_dist = kdist, knock_time = damage_fx.KNOCK_TIME,
+  })
+  damage_fx.log_death_play(self.name .. " -> corpse " .. tostring(cid), fall_name)
   go.delete()
 end
 
@@ -1016,6 +1054,16 @@ function update(self, dt)
       self.vel_x, self.vel_y = 0, 0
     end
   end
+  -- knockback: a short push from the hit, slides along walls and covers
+  if (self.kb_vx or 0) ~= 0 or (self.kb_vy or 0) ~= 0 then
+    local np = world.move_unit(pos, self.kb_vx * dt, self.kb_vy * dt, cfg.radius)
+    if np.x ~= pos.x or np.y ~= pos.y then
+      pos = np
+      go.set_position(vmath.vector3(pos.x, pos.y, pos.z))
+      if unit then unit.pos = vmath.vector3(pos.x, pos.y, 0) end
+    end
+    damage_fx.decay_knock(self, dt)
+  end
 
   if not has_target and (vx ~= 0 or vy ~= 0) and not moved and now >= self.avoid_until and now >= self.dodge_until then
     -- blocked on the way to a search goal: slide around the corner
@@ -1123,10 +1171,24 @@ function on_message(self, message_id, message, sender)
     self.hp = self.hp - amount
     self.flash_until = self.time + 0.1
     set_tint(self, 2.0, 0.25, 0.25, 1)
+    -- remember the hit direction / force for the death animation
+    if message.dir_x and message.dir_y then
+      self.last_hit_dir_x, self.last_hit_dir_y = message.dir_x, message.dir_y
+    end
+    self.last_knock = message.knock or 0
     if self.hp <= 0 then
       die(self)
       return
     end
+
+    -- wound stage from max HP and the estimated hits-to-kill of this unit type
+    local stage = damage_fx.wound_stage(self.hp, self.max_hp, self.cfg.hits_to_kill)
+    if stage ~= self.wound_stage then
+      self.wound_stage = stage
+      sprite.play_flipbook("#sprite", hash(damage_fx.anim_for(self.base_anim, stage)))
+    end
+    -- knockback along the hit direction, scaled by the unit mass
+    damage_fx.add_knock(self, message.dir_x, message.dir_y, message.knock, self.cfg.knockback_resist)
 
     local now = self.time
     local pos = go.get_position()

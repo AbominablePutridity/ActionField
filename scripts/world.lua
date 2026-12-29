@@ -16,6 +16,8 @@ M.unit_names = {}           -- [unit id] = name (kept after death for kill attri
 M.stats = {}                -- persistent totals: [name] = {team, kills, deaths}
 M.round_stats = {}            -- current round: [name] = {kills, deaths}
 M.claims = {}                 -- [team][unit_id] = {cover={x,y}, peek={x,y}, investigate={x,y}}
+M.corpses = {}                -- FIFO of corpse urls (limit MAX_CORPSES, cleared on round start)
+M.MAX_CORPSES = 40
 M.base_state = {
   blue = { progress = 0, contested = false },
   red = { progress = 0, contested = false },
@@ -63,6 +65,34 @@ function M.clear_dynamic()
     neutral = { progress = 0, contested = false, team = nil },
   }
   M.alarms = {}
+  M.clear_corpses()
+end
+
+-- ------------------------------------------------------------ corpses
+-- Ring buffer of light corpse objects: the oldest body is removed when the
+-- limit is exceeded, and every body is deleted when a round (re)starts.
+function M.add_corpse(url)
+  if not url then return end
+  M.corpses[#M.corpses + 1] = url
+  while #M.corpses > M.MAX_CORPSES do
+    local old = table.remove(M.corpses, 1)
+    if old then pcall(go.delete, old) end
+  end
+end
+
+function M.remove_corpse(url)
+  if not url then return end
+  for i = #M.corpses, 1, -1 do
+    if M.corpses[i] == url then table.remove(M.corpses, i) end
+  end
+end
+
+function M.clear_corpses()
+  local list = M.corpses
+  M.corpses = {}
+  for _, url in ipairs(list) do
+    pcall(go.delete, url)
+  end
 end
 
 -- ------------------------------------------------------------ base alarms
@@ -268,14 +298,18 @@ function M.raycast_units(from, dir, max_dist, team, pad)
 end
 
 -- Area damage with linear falloff (grenades).
-function M.damage_area(center, radius, damage, team, shooter, weapon)
+function M.damage_area(center, radius, damage, team, shooter, weapon, knock)
   for _, u in pairs(M.units) do
     if u.alive and u.team ~= team then
       local dx, dy = u.pos.x - center.x, u.pos.y - center.y
       local dist = math.sqrt(dx * dx + dy * dy)
       if dist <= radius + u.radius then
         local falloff = 1 - math.min(1, dist / (radius + u.radius)) * 0.65
-        msg.post(u.url, "take_damage", { amount = damage * falloff, from = center, shooter = shooter, weapon = weapon })
+        -- knockback pushes the victim away from the explosion centre
+        local nx, ny = 0, 0
+        if dist > 0.001 then nx, ny = dx / dist, dy / dist end
+        msg.post(u.url, "take_damage", { amount = damage * falloff, from = center, shooter = shooter, weapon = weapon,
+          dir_x = nx, dir_y = ny, knock = (knock or 0) * falloff })
       end
     end
   end
