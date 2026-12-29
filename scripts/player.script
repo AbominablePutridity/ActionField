@@ -72,7 +72,9 @@ local function update_hud(self)
     if w.kind == "melee" then
       h.spread = 0
     else
-      h.spread = weapon_system.current_spread(self.inv, w, self.time)
+      local held = w.auto and self.trigger and not self.inv.reloading
+      local speed = math.sqrt((self.vel_x or 0) * (self.vel_x or 0) + (self.vel_y or 0) * (self.vel_y or 0))
+      h.spread = weapon_system.current_spread(self.inv, w, self.time, held, speed)
     end
   end
 end
@@ -106,7 +108,7 @@ local function check_pickups(self, pos)
   end
 end
 
--- spread_override: sniper cone width at release (nil = base spread + recoil).
+-- spread_override: sniper cone width at release (nil = base spread + hold spread).
 local function fire(self, now, spread_override)
   local w = weapon_system.current(self.inv)
   local inv = self.inv
@@ -141,7 +143,9 @@ local function fire(self, now, spread_override)
         })
       weapon_system.consume_shot(inv, now)
     else
-      local spread = spread_override or weapon_system.current_spread(inv, w, now)
+      local speed = math.sqrt((self.vel_x or 0) * (self.vel_x or 0) + (self.vel_y or 0) * (self.vel_y or 0))
+      local held = w.auto and self.trigger and not inv.reloading
+      local spread = spread_override or weapon_system.current_spread(inv, w, now, held, speed)
       for _ = 1, w.pellets do
         local a = weapon_system.random_spread(self.aim_angle, spread)
         factory.create("#bullet_factory", vmath.vector3(muzzle.x, muzzle.y, 0.5),
@@ -149,13 +153,15 @@ local function fire(self, now, spread_override)
             team = hash("blue"), damage = w.damage, speed = w.bullet_speed, kind = hash("bullet"),
             scale = w.bullet_scale or 1.0,
             shooter = self.unit_id, weapon = hash(self.inv.current),
+            falloff_start = w.falloff_start or 0, falloff_end = w.falloff_end or 0,
+            falloff_min = w.falloff_min or 1.0,
           })
       end
       weapon_system.consume_shot(inv, now)
       if world.range_mode and world.range_stats then
         world.range_stats.shots = world.range_stats.shots + 1
       end
-      weapon_system.add_recoil(inv, w, now)
+      weapon_system.add_hold_spread(inv, w, now)
       local flash_scale = (w.pellets > 1) and 1.4 or 1.0
       factory.create("#fx_factory", vmath.vector3(muzzle.x, muzzle.y, 3),
         vmath.quat_rotation_z(self.aim_angle), { anim = hash("muzzle_flash"), scale = flash_scale })

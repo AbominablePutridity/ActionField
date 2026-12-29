@@ -86,6 +86,14 @@ function update(self, dt)
   self.state.contested = contested
   self.state.team = self.capture_team
 
+  -- alarm signal while the base is being captured (point, initiator, priority)
+  local alarm_base = self.neutral and "neutral" or self.team_name
+  if world.match.running and not world.menu_open and self.capture_team and self.progress > 0 then
+    world.raise_alarm(alarm_base, self.capture_team, self.pos, self.progress)
+  else
+    world.clear_alarm(alarm_base)
+  end
+
   -- pulse tint
   local pulse = 0.5 + 0.5 * math.sin(world.match.time * 6)
   if self.neutral then
@@ -110,6 +118,7 @@ function update(self, dt)
 
   if self.progress >= 1.0 and world.match.running and self.capture_team then
     self.done = true
+    world.clear_alarm(alarm_base)
     msg.post(world.manager_url, "base_captured", { team = self.capture_team, base = self.team_name })
   end
 end

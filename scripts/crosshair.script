@@ -1,7 +1,8 @@
 -- Custom crosshair: sits on top of the mouse cursor in world space and grows
--- with the current spread of the weapon. With the sniper it shrinks while the
+-- with the current total spread of the weapon. With the sniper it shrinks while the
 -- shot is charging and grows again if the trigger is held too long.
 local world = require("scripts.world")
+local weapon_data = require("scripts.weapon_data")
 
 function init(self)
   self.x = world.mouse.world.x
@@ -12,7 +13,8 @@ end
 function update(self, dt)
   go.set_position(vmath.vector3(world.mouse.world.x, world.mouse.world.y, 50))
   local spread = world.hud.spread or 2
-  local s = 0.7 + math.min(spread, 26) * 0.11
+  local t = weapon_data.tuning
+  local s = t.crosshair_min + math.min(spread, t.crosshair_max_deg) * t.crosshair_per_deg
   if math.abs(s - self.s) > 0.01 then
     self.s = s
     go.set("#sprite", "scale", vmath.vector3(s, s, 1))

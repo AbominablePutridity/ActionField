@@ -1,6 +1,6 @@
--- Weapon inventory logic: switching, ammo, reloading, cooldown, recoil, spread.
+-- Weapon inventory logic: switching, ammo, reloading, cooldown, spread.
 -- The player script and the bot scripts both use these functions; a bot passes
--- its own recoil table { recoil = 0, recoil_time = 0 } as `inv`.
+-- its own spread table { hold_spread = 0, hold_time = 0 } as `inv`.
 local data = require("scripts.weapon_data")
 
 local M = {}
@@ -15,8 +15,8 @@ function M.new_inventory(start, owned)
     reloading = false,
     reload_end = 0,
     next_shot = 0,
-    recoil = 0,
-    recoil_time = 0,
+    hold_spread = 0,
+    hold_time = 0,
   }
   if owned then
     for _, name in ipairs(owned) do inv.owned[name] = true end
@@ -47,8 +47,10 @@ function M.ammo_per_shot(w)
 end
 
 function M.reset_recoil(inv)
-  inv.recoil = 0
-  inv.recoil_time = 0
+  inv.hold_spread = 0
+  inv.hold_time = 0
+  inv.recoil = nil
+  inv.recoil_time = nil
 end
 
 function M.set_weapon(inv, name)
@@ -169,32 +171,46 @@ function M.muzzle_position(pos, angle, w)
   return vmath.vector3(tx, ty, 0)
 end
 
--- ------------------------------------------------------------------ recoil
--- Current extra spread from recoil (degrees); cools down over time.
-function M.recoil(inv, w, now)
-  local cur = inv.recoil or 0
-  if cur > 0 then
-    local dt = now - (inv.recoil_time or now)
-    if dt > 0 then
-      cur = math.max(0, cur - (w.recoil_recover or 10) * dt)
-    end
+-- ------------------------------------------------------------------- spread
+-- hold_spread grows with every shot while the trigger is held and cools down
+-- at recover_rate deg/s when the trigger is released or paused.
+function M.update_hold(inv, w, now, held)
+  local cur = inv.hold_spread or 0
+  local dt = now - (inv.hold_time or now)
+  if not held and cur > 0 and dt > 0 then
+    cur = math.max(0, cur - (w.recover_rate or 0) * dt)
   end
-  inv.recoil = cur
-  inv.recoil_time = now
+  inv.hold_spread = cur
+  inv.hold_time = now
   return cur
 end
 
--- Adds one shot of recoil spread.
-function M.add_recoil(inv, w, now)
-  local cur = M.recoil(inv, w, now)
-  inv.recoil = math.min(w.recoil_max or 0, cur + (w.recoil_spread or 0))
-  inv.recoil_time = now
-  return inv.recoil
+-- Adds one shot of hold spread, capped so base + hold <= max_spread.
+function M.add_hold_spread(inv, w, now)
+  local cur = M.update_hold(inv, w, now, true)
+  local cap = math.max(0, (w.max_spread or 0) - (w.base_spread or 0))
+  inv.hold_spread = math.min(cap, cur + (w.hold_spread_per_shot or 0))
+  inv.hold_time = now
+  return inv.hold_spread
 end
 
--- Total spread (base + recoil), degrees.
-function M.current_spread(inv, w, now)
-  return (w.spread_angle or 0) + M.recoil(inv, w, now)
+-- Extra cone width (degrees) from movement; 0 below the speed threshold,
+-- full move_spread_bonus at move_speed_full.
+function M.move_bonus(w, speed)
+  local t = data.tuning
+  if not speed or speed <= t.move_speed_threshold then return 0 end
+  local span = math.max(1, t.move_speed_full - t.move_speed_threshold)
+  local k = math.min(1, (speed - t.move_speed_threshold) / span)
+  return t.move_spread_bonus * k
+end
+
+-- Total cone width (degrees): base_spread + hold_spread + move bonus.
+-- held = the trigger is held now (automatic fire); speed = shooter speed px/s.
+function M.current_spread(inv, w, now, held, speed)
+  local hold = M.update_hold(inv, w, now, held)
+  local total = (w.base_spread or 0) + hold
+  if w.kind == "bullet" then total = total + M.move_bonus(w, speed) end
+  return total
 end
 
 -- Sniper cone width (degrees) for a trigger held for `held` seconds:

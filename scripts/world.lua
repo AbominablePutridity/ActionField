@@ -21,6 +21,8 @@ M.base_state = {
   red = { progress = 0, contested = false },
   neutral = { progress = 0, contested = false, team = nil },
 }
+-- Base alarm signals: [base] = {base, pos, team (initiator), priority, progress, updated_at}
+M.alarms = {}
 M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
@@ -60,6 +62,41 @@ function M.clear_dynamic()
     red = { progress = 0, contested = false },
     neutral = { progress = 0, contested = false, team = nil },
   }
+  M.alarms = {}
+end
+
+-- ------------------------------------------------------------ base alarms
+-- A base raises an alarm while the enemy team captures it. The signal holds
+-- the base point, the initiating team and a priority (1..3, grows with
+-- capture progress). Bots of the defending team read it via M.get_alarm.
+function M.raise_alarm(base, initiator, pos, progress)
+  if not base or not initiator or not pos then return end
+  local a = M.alarms[base]
+  if not a then
+    a = { base = base, pos = vmath.vector3(pos.x, pos.y, 0), team = initiator }
+    M.alarms[base] = a
+    print(string.format("[alarm] %s base is being captured by %s at %.0f,%.0f",
+      tostring(base), tostring(initiator), pos.x, pos.y))
+  end
+  a.team = initiator
+  a.progress = progress or 0
+  a.priority = 1 + math.floor((progress or 0) * 2)
+  a.updated_at = (M.match and M.match.time) or 0
+end
+
+function M.clear_alarm(base)
+  if base and M.alarms[base] then M.alarms[base] = nil end
+end
+
+-- Alarm that `team` should answer: its own base (or the neutral point) is
+-- being captured by the other team. Returns the alarm or nil.
+function M.get_alarm(team)
+  local other = (team == "blue") and "red" or "blue"
+  local a = M.alarms[team]
+  if a and a.team == other then return a end
+  local n = M.alarms.neutral
+  if n and n.team == other then return n end
+  return nil
 end
 
 function M.reset()
@@ -69,6 +106,7 @@ function M.reset()
     wave = 0, red_reserve = 0, blue_reserve = 0, message = "",
   }
 end
+
 
 function M.add_unit(unit)
   M.next_unit_id = M.next_unit_id + 1

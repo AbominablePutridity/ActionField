@@ -127,6 +127,8 @@ function update_hud(self)
   if bs.blue.contested then cap_text = cap_text .. "   |   BLUE BASE CONTESTED" end
   if bs.red.contested then cap_text = cap_text .. "   |   RED BASE CONTESTED" end
   if bs.neutral.contested then cap_text = cap_text .. "   |   CENTER CONTESTED" end
+  if world.alarms.blue then cap_text = cap_text .. "   |   ALARM: BLUE BASE" end
+  if world.alarms.red then cap_text = cap_text .. "   |   ALARM: RED BASE" end
   label.set_text("#label_cap", cap_text)
 
   -- kill feed (last 6 kills within 8 seconds)

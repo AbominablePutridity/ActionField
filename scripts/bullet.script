@@ -11,6 +11,10 @@ go.property("area", 150)
 go.property("scale", 1.0)
 go.property("shooter", 0)
 go.property("weapon", hash("rifle"))
+-- damage falloff by distance: 1.0 at falloff_start px, falloff_min at falloff_end px
+go.property("falloff_start", 0)
+go.property("falloff_end", 0)
+go.property("falloff_min", 1.0)
 
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
@@ -25,6 +29,17 @@ local TEAM_NAME = { [hash("blue")] = "blue", [hash("red")] = "red" }
 
 -- Bullets must not travel farther than a bot can see: cap the flight distance.
 local MAX_BULLET_RANGE = 840
+
+local function distance_falloff(self, dist)
+  local fmin = self.falloff_min or 1.0
+  if fmin >= 1.0 then return 1.0 end
+  local s0 = self.falloff_start or 0
+  local s1 = self.falloff_end or 0
+  if dist <= s0 then return 1.0 end
+  if s1 <= s0 then return fmin end
+  local k = math.min(1.0, (dist - s0) / (s1 - s0))
+  return 1.0 - (1.0 - fmin) * k
+end
 
 local function spawn_fx(pos, angle, anim, scale)
   factory.create("#fx_factory", vmath.vector3(pos.x, pos.y, 3),
@@ -152,9 +167,10 @@ function update(self, dt)
     end
   end
 
-  local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, 5)
+  local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, weapon_data.tuning.hit_pad)
   if unit and unit_t <= wall_t then
-    msg.post(unit.url, "take_damage", { amount = self.damage, from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet" })
+    local hit_dist = (self.traveled or 0) + unit_t
+    msg.post(unit.url, "take_damage", { amount = self.damage * distance_falloff(self, hit_dist), from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet" })
     spawn_fx(unit_point, self.angle + math.random() * 3.0, hash("hit_spark"), 1.0)
     unregister(self)
     go.delete()
