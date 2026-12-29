@@ -73,6 +73,9 @@ function update(self, dt)
       local defenders = world.count_near(self.team_name, self.pos, radius)
       contested = attackers > 0 and defenders > 0
       if attackers > 0 and defenders == 0 then
+        if self.capture_team ~= self.enemy_team then
+          print(string.format("[base] %s base capture started by %s", self.team_name, self.enemy_team))
+        end
         self.progress = math.min(1.0, self.progress + dt / capture_time)
         self.capture_team = self.enemy_team
       elseif attackers == 0 then

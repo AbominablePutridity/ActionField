@@ -6,7 +6,6 @@ end
 
 local function refresh(self)
   set_text("bots_value", tostring(self.bots))
-  set_text("allies_value", tostring(self.allies))
   set_text("sens_value", string.format("%.2f", self.sens))
   set_text("rounds_value", tostring(self.rounds))
   -- highlight selected map
@@ -31,7 +30,9 @@ function init(self)
   msg.post(".", "acquire_input_focus")
   self.selected_map = (world.menu_settings and world.menu_settings.map) or "factory"
   self.bots = (world.menu_settings and world.menu_settings.bots) or 21
-  self.allies = (world.menu_settings and world.menu_settings.allies) or 20
+  if self.bots < 1 then self.bots = 1 end
+  self.allies = self.bots - 1
+  if self.allies < 0 then self.allies = 0 end
   self.sens = (world.menu_settings and world.menu_settings.sensitivity) or 1.0
   self.rounds = (world.menu_settings and world.menu_settings.rounds) or 3
   refresh(self)
@@ -55,16 +56,16 @@ function on_input(self, action_id, action)
     if hit("map_desert") then self.selected_map = "desert"; refresh(self); return true end
     if hit("map_maya") then self.selected_map = "maya"; refresh(self); return true end
     if hit("bots_minus") then
-      self.bots = math.max(6, self.bots - 3); refresh(self); return true
+      self.bots = math.max(1, self.bots - 1)
+      self.allies = self.bots - 1
+      if self.allies < 0 then self.allies = 0 end
+      refresh(self); return true
     end
     if hit("bots_plus") then
-      self.bots = math.min(30, self.bots + 3); refresh(self); return true
-    end
-    if hit("allies_minus") then
-      self.allies = math.max(1, self.allies - 1); refresh(self); return true
-    end
-    if hit("allies_plus") then
-      self.allies = math.min(6, self.allies + 1); refresh(self); return true
+      self.bots = self.bots + 1
+      self.allies = self.bots - 1
+      if self.allies < 0 then self.allies = 0 end
+      refresh(self); return true
     end
     if hit("sens_minus") then
       self.sens = math.max(0.5, self.sens - 0.25); refresh(self); return true
@@ -79,6 +80,8 @@ function on_input(self, action_id, action)
       self.rounds = math.min(5, self.rounds + 1); refresh(self); return true
     end
     if hit("start_button") then
+      self.allies = self.bots - 1
+      if self.allies < 0 then self.allies = 0 end
       world.menu_settings = { map = self.selected_map, bots = self.bots, allies = self.allies, sensitivity = self.sens, rounds = self.rounds }
       world.mouse_sensitivity = self.sens
       msg.post("main:/manager", "menu_start", { map = self.selected_map, bots = self.bots, allies = self.allies, rounds = self.rounds, sensitivity = self.sens })
