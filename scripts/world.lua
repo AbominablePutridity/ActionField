@@ -28,7 +28,7 @@ M.alarms = {}
 M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
-M.debug_bots = false       -- F4 debug overlay: routes, covers, LOS, states
+M.debug_bots = false       -- F4 debug overlay: routes, covers, LOS, states (off by default)
 M.range_mode = false       -- F5 shooting range: 3 target bots + stats log
 M.range_stats = nil        -- { shots = n, hits = n } player accuracy in range mode
 M.final_victory = false

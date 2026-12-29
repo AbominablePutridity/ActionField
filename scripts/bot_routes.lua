@@ -98,15 +98,20 @@ function M.next_index(route, idx)
   return idx + 1
 end
 
--- Pick a random route for a team and a lane. Returns the waypoint list.
-function M.pick(map_key, team, lane)
+-- Pick a route for a team and a lane. An optional slot spreads bots across the
+-- available route variants so the first waypoints (mid / flank) differ.
+function M.pick(map_key, team, lane, slot)
   local entry = M.routes[map_key]
   if not entry then return nil end
   local lanes = entry[team]
   if not lanes then return nil end
   local list = lanes[lane] or lanes[0]
   if not list or #list == 0 then return nil end
-  return list[math.random(#list)]
+  local idx = math.random(#list)
+  if slot then
+    idx = ((slot - 1) % #list) + 1
+  end
+  return list[idx]
 end
 
 -- Check all routes of the active map: every waypoint is walkable and BFS

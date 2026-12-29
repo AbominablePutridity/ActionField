@@ -325,11 +325,21 @@ end
 -- local detours when a bot is jammed.
 function M.walkable_neighbors(x, y)
   local out = {}
-  local dirs = { { M.TILE, 0 }, { -M.TILE, 0 }, { 0, M.TILE }, { 0, -M.TILE } }
+  local dirs = {
+    { M.TILE, 0 }, { -M.TILE, 0 }, { 0, M.TILE }, { 0, -M.TILE },
+    { M.TILE, M.TILE }, { M.TILE, -M.TILE }, { -M.TILE, M.TILE }, { -M.TILE, -M.TILE },
+  }
   for _, d in ipairs(dirs) do
     local cx, cy = x + d[1], y + d[2]
     if M.is_walkable_point(cx, cy) then
-      out[#out + 1] = { x = cx, y = cy }
+      -- diagonal moves must not cut through a wall corner
+      if math.abs(d[1]) > 0 and math.abs(d[2]) > 0 then
+        if M.is_walkable_point(x + d[1], y) and M.is_walkable_point(x, y + d[2]) then
+          out[#out + 1] = { x = cx, y = cy }
+        end
+      else
+        out[#out + 1] = { x = cx, y = cy }
+      end
     end
   end
   return out
