@@ -221,6 +221,7 @@ local function die(self)
   -- animation, then hold the lying frame; a strong hit throws the body back
   go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
   go.set("#weapon_sprite", "tint", vmath.vector4(1, 1, 1, 0))
+  go.set("#label_marker", "color", vmath.vector4(0.2, 1.0, 1.0, 0.0))
   local hx, hy = self.last_hit_dir_x, self.last_hit_dir_y
   local variant = damage_fx.pick_death_variant(self.last_knock, hx, hy, self.aim_angle)
   local rot = damage_fx.death_rotation(variant, hx, hy, self.aim_angle)
@@ -281,6 +282,7 @@ local function respawn(self, pos)
   self.last_knock = 0
   weapon_system.reset_recoil(self.inv)
   set_tint(self, 1, 1, 1, 1)
+  go.set("#label_marker", "color", vmath.vector4(0.2, 1.0, 1.0, 0.5))
   self.anim = nil
   self.base_anim = nil
   play_anim(self, "player_idle")
@@ -359,6 +361,7 @@ function init(self)
   msg.post(world.manager_url, "player_spawned", { url = self.url })
 
   go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
+  go.set("#label_marker", "color", vmath.vector4(0.2, 1.0, 1.0, 0.5))
   play_anim(self, "player_idle")
   update_weapon_sprite(self)
   update_hud(self)

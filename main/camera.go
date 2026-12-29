@@ -107,3 +107,25 @@ embedded_components {
     z: 100.0
   }
 }
+
+embedded_components {
+  id: "label_spectator"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 1000.0 y: 30.0 z: 0.0 }\ncolor { x: 1.0 y: 1.0 z: 1.0 w: 1.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_CENTER\nblend_mode: BLEND_MODE_ALPHA\nline_break: false\n"
+  position {
+    x: 0.0
+    y: -320.0
+    z: 100.0
+  }
+}
+
+embedded_components {
+  id: "label_player_offscreen"
+  type: "label"
+  data: "text: \"\"\nfont: \"/builtins/fonts/default.font\"\nmaterial: \"/builtins/fonts/label-df.material\"\nsize { x: 32.0 y: 32.0 z: 0.0 }\ncolor { x: 0.2 y: 1.0 z: 1.0 w: 0.0 }\noutline { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nshadow { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\nleading: 1.0\ntracking: 0.0\npivot: PIVOT_CENTER\nblend_mode: BLEND_MODE_ALPHA\nline_break: false\n"
+  position {
+    x: 0.0
+    y: 0.0
+    z: 100.0
+  }
+}

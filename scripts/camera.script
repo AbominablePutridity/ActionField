@@ -22,6 +22,11 @@ function init(self)
   self.pos = vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 0)
   self.snapped = false
   self.show_scoreboard = false
+  self.spectate_index = 1
+  self.spectate_count = 0
+  self.spectate_name = nil
+  label.set_text("#label_player_offscreen", "^")
+  go.set("#label_player_offscreen", "scale", vmath.vector3(2.0, 2.0, 1.0))
   self.sorted_names = nil
   self.sorted_count = 0
   world.cam_pos = self.pos
@@ -31,6 +36,14 @@ function on_input(self, action_id, action)
   if action.x and action.y then
     world.mouse.x = action.x
     world.mouse.y = action.y
+  end
+  if action_id == hash("spectate_prev") and action.pressed then
+    self.spectate_index = self.spectate_index - 1
+    return true
+  end
+  if action_id == hash("spectate_next") and action.pressed then
+    self.spectate_index = self.spectate_index + 1
+    return true
   end
   if action_id == hash("scoreboard") then
     if action.pressed then self.show_scoreboard = true
@@ -50,11 +63,27 @@ end
 function update(self, dt)
   local player = world.get_player()
   local follow = player
+  self.spectate_count = 0
   if not (player and player.alive) then
-    -- spectate: follow an alive teammate, else stay put
+    local targets = {}
     for _, u in pairs(world.units) do
-      if u.alive and u.team == "blue" then follow = u; break end
+      if u.alive and u.team == "blue" and not u.is_player then
+        targets[#targets + 1] = u
+      end
     end
+    table.sort(targets, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    self.spectate_count = #targets
+    if #targets > 0 then
+      if self.spectate_index > #targets then self.spectate_index = 1 end
+      if self.spectate_index < 1 then self.spectate_index = #targets end
+      follow = targets[self.spectate_index]
+      self.spectate_name = follow.name or ("ally " .. tostring(follow.id or 0))
+    else
+      self.spectate_name = nil
+    end
+  else
+    self.spectate_index = 1
+    self.spectate_name = nil
   end
   local target_x, target_y = self.pos.x, self.pos.y
   if follow then
@@ -62,7 +91,8 @@ function update(self, dt)
     local ay = world.mouse.y - HALF_H
     local len = math.sqrt(ax * ax + ay * ay)
     if len > 1 then ax, ay = ax / len, ay / len else ax, ay = 0, 0 end
-    local lead = 280
+    local lead = 0
+    if player and player.alive then lead = 280 end
     target_x = follow.pos.x + ax * lead
     target_y = follow.pos.y + ay * lead
   end
@@ -84,6 +114,61 @@ function update(self, dt)
     self.pos.y + (world.mouse.y - HALF_H) * (world.mouse_sensitivity or 1.0), 0)
 
   update_hud(self)
+
+  -- off-screen player marker
+  do
+    local pu = world.get_player()
+    if pu and pu.pos and pu.alive then
+      local win_w, win_h = VIEW_W, VIEW_H
+      local zoom = 1.0
+      local sx = (pu.pos.x - self.pos.x) * zoom + win_w * 0.5
+      local sy = (pu.pos.y - self.pos.y) * zoom + win_h * 0.5
+      local margin = 48
+      local inside = sx >= margin and sx <= win_w - margin and sy >= margin and sy <= win_h - margin
+      if inside then
+        go.set("#label_player_offscreen", "color", vmath.vector4(0.2, 1.0, 1.0, 0.0))
+      else
+        local cx = win_w * 0.5
+        local cy = win_h * 0.5
+        local dx = sx - cx
+        local dy = sy - cy
+        local ax = math.abs(dx)
+        local ay = math.abs(dy)
+        local sc = 1.0
+        if ax > 0.001 then sc = math.min(sc, (cx - margin) / ax) end
+        if ay > 0.001 then sc = math.min(sc, (cy - margin) / ay) end
+        local ex = cx + dx * sc
+        local ey = cy + dy * sc
+        local wx = self.pos.x + (ex - cx) / zoom
+        local wy = self.pos.y + (ey - cy) / zoom
+        go.set_position(vmath.vector3(wx, wy, 100), "#label_player_offscreen")
+        local ang = math.atan2(dy, dx) - math.pi * 0.5
+        go.set_rotation(vmath.quat_rotation_z(ang), "#label_player_offscreen")
+        go.set("#label_player_offscreen", "color", vmath.vector4(0.2, 1.0, 1.0, 0.9))
+        go.set("#label_player_offscreen", "scale", vmath.vector3(2.0, 2.0, 1.0))
+      end
+    else
+      go.set("#label_player_offscreen", "color", vmath.vector4(0.2, 1.0, 1.0, 0.0))
+    end
+  end
+
+  -- spectator badge
+  local player2 = world.get_player()
+  if not (player2 and player2.alive) then
+    local name = self.spectate_name
+    local badge
+    if name then
+      badge = "ÂÛ ÓÁÈÒÛ  ·  ÍÀÁËÞÄÅÍÈÅ çà " .. name
+    else
+      badge = "ÂÛ ÓÁÈÒÛ  ·  ÍÀÁËÞÄÅÍÈÅ: íåò ñîþçíèêîâ"
+    end
+    if (self.spectate_count or 0) > 1 then
+      badge = badge .. "   (Q/E — ñìåíèòü öåëü)"
+    end
+    label.set_text("#label_spectator", badge)
+  else
+    label.set_text("#label_spectator", "")
+  end
 end
 
 function update_hud(self)

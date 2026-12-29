@@ -102,3 +102,11 @@ mouse_trigger {
   input: MOUSE_WHEEL_DOWN
   action: "weapon_next"
 }
+key_trigger {
+  input: KEY_Q
+  action: "spectate_prev"
+}
+key_trigger {
+  input: KEY_E
+  action: "spectate_next"
+}
