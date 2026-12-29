@@ -46,8 +46,28 @@ local function pick_spawn(team, avoid_camera)
     end
     candidates[1] = best
   end
-  local p = candidates[math.random(#candidates)]
-  return vmath.vector3(p.x + math.random(-6, 6), p.y + math.random(-6, 6), 2)
+  -- pick the spawn with the fewest allies nearby to avoid crowding
+  local best, best_score = nil, math.huge
+  for _, p in ipairs(candidates) do
+    local n = 0
+    for _, u in pairs(world.units) do
+      if u.alive and u.team == team then
+        local dx, dy = u.pos.x - p.x, u.pos.y - p.y
+        if dx * dx + dy * dy < 96 * 96 then n = n + 1 end
+      end
+    end
+    local score = n * 10 + (map_data.is_walkable_point(p.x, p.y) and 0 or 100)
+    if score < best_score then best, best_score = p, score end
+  end
+  local p = best or candidates[math.random(#candidates)]
+  local pos = vmath.vector3(p.x + math.random(-8, 8), p.y + math.random(-8, 8), 2)
+  -- snap to a walkable tile so bots do not spawn in a wall
+  local sp = map_data.nearest_walkable_point(pos.x, pos.y, 64)
+  if sp then
+    pos.x, pos.y = sp.x, sp.y
+    pos.z = 2
+  end
+  return pos
 end
 
 local function count_allies()
@@ -459,9 +479,9 @@ local function draw_debug(self, now)
         local cmark = u.cover and world.claim_count(u.team, u.id, "cover", u.cover.x, u.cover.y, 70) or 0
         local pmark = u.peek_point and world.claim_count(u.team, u.id, "peek", u.peek_point.x, u.peek_point.y, 60) or 0
         local imark = u.investigate and world.claim_count(u.team, u.id, "investigate", u.investigate.x, u.investigate.y, 80) or 0
-        mark(px, py + 26, string.format("tg %s lost %.1f hold %s cov %d pk %d inv %d %s",
+        mark(px, py + 26, string.format("tg %s lost %.1f hold %s cov %d pk %d inv %d sr %s %s",
           u.has_target and "Y" or "-", u.lost_for or 0, u.cover_hold and "Y" or "n",
-          cmark, pmark, imark, u.shooting and "FIRE" or ""),
+          cmark, pmark, imark, u.stop_reason or "-", u.shooting and "FIRE" or ""),
           0.8, 1, 0.8, 0.85)
         -- route markers and route lines
         if u.route then

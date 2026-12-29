@@ -25,6 +25,7 @@ M.walls = {}          -- { pos, variant, cover_type, open_side }  variant: "wall
 M.covers = {}         -- same entries; cover_type: "full" | "half" | "corner"
 M.wall_cells = {}     -- [row][col] = true, fast lookup for circle collisions
 M.floor_cells = {}    -- world positions of every walkable tile center
+M.walkable_cells = {} -- world positions of every walkable tile (incl. spawns/bases)
 M.walkable = {}       -- [row][col] = true for non-wall tiles (pathfinding grid)
 M.path_cache = {}
 
@@ -65,6 +66,7 @@ function M.load(key)
   M.covers = {}
   M.wall_cells = {}
   M.floor_cells = {}
+  M.walkable_cells = {}
   M.walkable = {}
   for row = 1, #def.grid do
     M.walkable[row] = {}
@@ -118,6 +120,9 @@ function M.load(key)
         table.insert(M.floor_cells, pos)
         M.walkable[row][col] = true
       end
+      if M.walkable[row][col] then
+        table.insert(M.walkable_cells, pos)
+      end
     end
   end
   return true
@@ -143,6 +148,22 @@ function M.is_walkable_point(x, y)
   local col, row = M.cell_of(x, y)
   return row >= 1 and row <= M.ROWS and col >= 1 and col <= M.COLS
     and M.walkable[row] ~= nil and M.walkable[row][col] == true
+end
+
+-- Nearest walkable tile centre within max_radius (world units). Used to snap
+-- spawn points, goals and waypoints that land inside a wall or corner.
+function M.nearest_walkable_point(x, y, max_radius)
+  max_radius = max_radius or 192
+  local best, bd = nil, max_radius * max_radius + 1
+  for _, p in ipairs(M.walkable_cells) do
+    local dx, dy = p.x - x, p.y - y
+    local d2 = dx * dx + dy * dy
+    if d2 < bd then best, bd = p, d2 end
+  end
+  if best and bd <= max_radius * max_radius then
+    return vmath.vector3(best.x, best.y, 0)
+  end
+  return M.nearest_floor_point(x, y)
 end
 
 -- BFS check of the walkable grid. Logs a warning for isolated cells.
@@ -209,13 +230,14 @@ function M.find_path(sx, sy, gx, gy)
   local gc, gr = M.world_to_cell(gx, gy)
   -- snap endpoints to nearest walkable cell
   if not M.walkable[sr] or not M.walkable[sr][sc] then
-    -- search a small neighbourhood
+    -- snap to the nearest walkable cell in a wider neighbourhood
     local best, bd = nil, 1e9
-    for dr = -2, 2 do
-      for dc = -2, 2 do
+    for dr = -3, 3 do
+      for dc = -3, 3 do
         local r, c = sr + dr, sc + dc
         if r >= 1 and r <= M.ROWS and c >= 1 and c <= M.COLS and M.walkable[r] and M.walkable[r][c] then
-          local d = dr * dr + dc * dc
+          local wp = M.tile_to_world(c - 1, r - 1)
+          local d = (wp.x - sx) * (wp.x - sx) + (wp.y - sy) * (wp.y - sy)
           if d < bd then best, bd = { r = r, c = c }, d end
         end
       end
@@ -224,11 +246,12 @@ function M.find_path(sx, sy, gx, gy)
   end
   if not M.walkable[gr] or not M.walkable[gr][gc] then
     local best, bd = nil, 1e9
-    for dr = -2, 2 do
-      for dc = -2, 2 do
+    for dr = -3, 3 do
+      for dc = -3, 3 do
         local r, c = gr + dr, gc + dc
         if r >= 1 and r <= M.ROWS and c >= 1 and c <= M.COLS and M.walkable[r] and M.walkable[r][c] then
-          local d = dr * dr + dc * dc
+          local wp = M.tile_to_world(c - 1, r - 1)
+          local d = (wp.x - gx) * (wp.x - gx) + (wp.y - gy) * (wp.y - gy)
           if d < bd then best, bd = { r = r, c = c }, d end
         end
       end
@@ -294,6 +317,20 @@ function M.find_path(sx, sy, gx, gy)
   for i = #cells, 1, -1 do
     local c2 = cells[i]
     out[#out + 1] = M.tile_to_world(c2.c - 1, c2.r - 1)
+  end
+  return out
+end
+
+-- Walkable neighbour tile centres around a world point (4-dir). Used for
+-- local detours when a bot is jammed.
+function M.walkable_neighbors(x, y)
+  local out = {}
+  local dirs = { { M.TILE, 0 }, { -M.TILE, 0 }, { 0, M.TILE }, { 0, -M.TILE } }
+  for _, d in ipairs(dirs) do
+    local cx, cy = x + d[1], y + d[2]
+    if M.is_walkable_point(cx, cy) then
+      out[#out + 1] = { x = cx, y = cy }
+    end
   end
   return out
 end

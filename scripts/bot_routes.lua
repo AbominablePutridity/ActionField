@@ -69,17 +69,33 @@ for map_key, lanes in pairs(BLUE) do
       local blue_pts, red_pts = {}, {}
       for j = 1, #cells do
         local p = cells[j]
-        blue_pts[#blue_pts + 1] = P(p[1], p[2])
+        local pt = P(p[1], p[2])
+        if not map_data.is_walkable_point(pt.x, pt.y) then
+          pt = map_data.nearest_walkable_point(pt.x, pt.y, 128) or pt
+        end
+        blue_pts[#blue_pts + 1] = pt
       end
       for j = #cells, 1, -1 do
         local p = cells[j]
-        red_pts[#red_pts + 1] = vmath.vector3((p[1] + 0.5) * TILE, HEIGHT - (p[2] + 0.5) * TILE, 0)
+        local pt = vmath.vector3((p[1] + 0.5) * TILE, HEIGHT - (p[2] + 0.5) * TILE, 0)
+        if not map_data.is_walkable_point(pt.x, pt.y) then
+          pt = map_data.nearest_walkable_point(pt.x, pt.y, 128) or pt
+        end
+        red_pts[#red_pts + 1] = pt
       end
       entry.blue[lane][i] = blue_pts
       entry.red[lane][i] = red_pts
     end
   end
   M.routes[map_key] = entry
+end
+
+-- Index of the next waypoint in a route, or nil when there is none. Used for
+-- local detours without jumping past the end of the route.
+function M.next_index(route, idx)
+  if type(route) ~= "table" or type(idx) ~= "number" then return nil end
+  if idx < 1 or idx >= #route then return nil end
+  return idx + 1
 end
 
 -- Pick a random route for a team and a lane. Returns the waypoint list.
