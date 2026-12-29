@@ -5,7 +5,7 @@ components {
 embedded_components {
   id: "camera_component"
   type: "camera"
-  data: "aspect_ratio: 1.777778\nfov: 0.7854\nnear_z: -1000.0\nfar_z: 1000.0\nauto_aspect_ratio: 0\northographic_projection: 1\northographic_zoom: 1.0\northographic_mode: ORTHO_MODE_FIXED\n"
+  data: "aspect_ratio: 1.777778\nfov: 0.7854\nnear_z: -1000.0\nfar_z: 1000.0\nauto_aspect_ratio: 0\northographic_projection: 1\northographic_zoom: 1.0\northographic_mode: ORTHO_MODE_AUTO_FIT\n"
 }
 embedded_components {
   id: "label_hp"
