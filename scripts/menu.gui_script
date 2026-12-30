@@ -1,21 +1,34 @@
+-- Simple Labyrinth mode menu: best score, last score, START NEW RUN.
 local world = require("scripts.world")
+local labyrinth = require("scripts.labyrinth")
 
 local function set_text(id, txt)
-  gui.set_text(gui.get_node(id), txt)
+  local n = gui.get_node(id)
+  if n then gui.set_text(n, txt) end
 end
 
 local function refresh(self)
-  set_text("bots_value", tostring(self.bots))
-  set_text("sens_value", string.format("%.2f", self.sens))
-  set_text("rounds_value", tostring(self.rounds))
-  -- highlight selected map
-  local cols = { map_factory = vmath.vector4(1,1,1,1), map_desert = vmath.vector4(1,1,1,1), map_maya = vmath.vector4(1,1,1,1) }
-  local keymap = { factory = "map_factory", desert = "map_desert", maya = "map_maya" }
-  local sel = keymap[self.selected_map]
-  if sel then cols[sel] = vmath.vector4(0.4, 1.0, 0.5, 1) end
-  for id, c in pairs(cols) do
-    gui.set_color(gui.get_node(id), c)
-  end
+  labyrinth.load_save()
+  set_text("title", "ACTIONFIELD")
+  set_text("subtitle", "LABYRINTH  |  15 WAVES")
+  set_text("map_label", "BEST SCORE")
+  set_text("map_factory", tostring(world.best_score or 0))
+  set_text("map_desert", "LAST SCORE")
+  set_text("map_maya", tostring(world.last_score or 0))
+  set_text("bots_label", "")
+  set_text("bots_minus", "")
+  set_text("bots_value", "SOLO")
+  set_text("bots_plus", "")
+  set_text("sens_label", "")
+  set_text("sens_minus", "")
+  set_text("sens_value", "")
+  set_text("sens_plus", "")
+  set_text("rounds_label", "")
+  set_text("rounds_minus", "")
+  set_text("rounds_value", "")
+  set_text("rounds_plus", "")
+  set_text("start_button", "START NEW RUN")
+  set_text("hint", "WASD move | LMB shoot | R reload | 1-0 / wheel | G drop | T knife | Esc menu")
 end
 
 local function set_open(self, open)
@@ -28,63 +41,23 @@ end
 
 function init(self)
   msg.post(".", "acquire_input_focus")
-  self.selected_map = (world.menu_settings and world.menu_settings.map) or "factory"
-  self.bots = (world.menu_settings and world.menu_settings.bots) or 21
-  if self.bots < 1 then self.bots = 1 end
-  self.allies = self.bots - 1
-  if self.allies < 0 then self.allies = 0 end
-  self.sens = (world.menu_settings and world.menu_settings.sensitivity) or 1.0
-  self.rounds = (world.menu_settings and world.menu_settings.rounds) or 3
   refresh(self)
   set_open(self, world.menu_open or false)
 end
 
 function on_input(self, action_id, action)
   if action_id == hash("menu_toggle") and action.pressed then
-    set_open(self, not world.menu_open)
+    local open = not world.menu_open
+    if open then refresh(self) end
+    set_open(self, open)
     return true
   end
   if not world.menu_open then return false end
-  if action.x and action.y then
-    -- keep mouse coords updated for game behind? gui uses action coords
-  end
   if action_id == hash("menu_click") and action.pressed then
-    local function hit(id)
-      return gui.pick_node(gui.get_node(id), action.x, action.y)
-    end
-    if hit("map_factory") then self.selected_map = "factory"; refresh(self); return true end
-    if hit("map_desert") then self.selected_map = "desert"; refresh(self); return true end
-    if hit("map_maya") then self.selected_map = "maya"; refresh(self); return true end
-    if hit("bots_minus") then
-      self.bots = math.max(1, self.bots - 1)
-      self.allies = self.bots - 1
-      if self.allies < 0 then self.allies = 0 end
-      refresh(self); return true
-    end
-    if hit("bots_plus") then
-      self.bots = self.bots + 1
-      self.allies = self.bots - 1
-      if self.allies < 0 then self.allies = 0 end
-      refresh(self); return true
-    end
-    if hit("sens_minus") then
-      self.sens = math.max(0.5, self.sens - 0.25); refresh(self); return true
-    end
-    if hit("sens_plus") then
-      self.sens = math.min(2.0, self.sens + 0.25); refresh(self); return true
-    end
-    if hit("rounds_minus") then
-      self.rounds = math.max(1, self.rounds - 1); refresh(self); return true
-    end
-    if hit("rounds_plus") then
-      self.rounds = math.min(5, self.rounds + 1); refresh(self); return true
-    end
-    if hit("start_button") then
-      self.allies = self.bots - 1
-      if self.allies < 0 then self.allies = 0 end
-      world.menu_settings = { map = self.selected_map, bots = self.bots, allies = self.allies, sensitivity = self.sens, rounds = self.rounds }
-      world.mouse_sensitivity = self.sens
-      msg.post("main:/manager", "menu_start", { map = self.selected_map, bots = self.bots, allies = self.allies, rounds = self.rounds, sensitivity = self.sens })
+    local node = gui.get_node("start_button")
+    if node and gui.pick_node(node, action.x, action.y) then
+      refresh(self)
+      msg.post("main:/manager", "menu_start", { labyrinth = true })
       set_open(self, false)
       return true
     end

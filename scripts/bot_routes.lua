@@ -159,4 +159,28 @@ function M.validate(map_key)
   return ok
 end
 
+-- Routes for the procedural labyrinth: every lane walks through the cell
+-- nodes (the BFS grid connects them). The maze is rebuilt each run, so the
+-- routes are regenerated from the fresh node list.
+function M.set_labyrinth_routes(nodes)
+  local entry = { blue = {}, red = {} }
+  local n = #nodes
+  for lane = 0, 2 do
+    entry.blue[lane] = {}
+    entry.red[lane] = {}
+    for r = 1, 2 do
+      local list = {}
+      if n > 0 then
+        for k = 1, n do
+          local idx = ((k * 7 + lane * 3 + r * 5) % n) + 1
+          list[#list + 1] = nodes[idx]
+        end
+      end
+      entry.blue[lane][r] = list
+      entry.red[lane][r] = list
+    end
+  end
+  M.routes["labyrinth"] = entry
+end
+
 return M

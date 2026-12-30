@@ -1,9 +1,14 @@
--- Pickup on the floor: medkit, ammo, grenade, armor vest or helmet.
--- The player takes it by distance check and sends "taken"; the wave manager
--- sends "activate" again after the respawn timer.
+-- Pickup on the floor: medkit, ammo, grenade, armor, helmet or a weapon.
+-- Weapon pickups carry their name and saved ammo/reserve (ammo < 0 = fresh).
 go.property("kind", hash("medkit"))
+go.property("weapon", hash(""))
+go.property("ammo", -1)
+go.property("reserve", -1)
+-- 0 = dropped by the player: no pickup score, needs the player to step away first
+go.property("give_score", 1)
 
 local world = require("scripts.world")
+local weapon_data = require("scripts.weapon_data")
 
 local KIND_NAME = {
   [hash("medkit")] = "medkit",
@@ -12,27 +17,53 @@ local KIND_NAME = {
   [hash("armor")] = "armor",
   [hash("helmet")] = "helmet",
 }
+local WEAPON_NAME = {}
+for k, _ in pairs(weapon_data.weapons) do WEAPON_NAME[hash(k)] = k end
 
 function init(self)
   self.url = msg.url()
   self.key = tostring(self.url)
-  self.kind_name = KIND_NAME[self.kind] or "medkit"
-  world.items[self.key] = {
-    url = self.url, kind = self.kind_name, pos = go.get_position(), active = true,
-  }
-  sprite.play_flipbook("#sprite", hash("item_" .. self.kind_name))
+  self.visible = true
+  local wname = WEAPON_NAME[self.weapon]
+  if wname then
+    local w = weapon_data.weapons[wname]
+    self.kind_name = "weapon"
+    world.items[self.key] = {
+      url = self.url, kind = "weapon", weapon = wname,
+      ammo = self.ammo, reserve = self.reserve, give_score = self.give_score,
+      pos = go.get_position(), active = true,
+    }
+    sprite.play_flipbook("#sprite", hash(w.sprite))
+  else
+    self.kind_name = KIND_NAME[self.kind] or "medkit"
+    world.items[self.key] = {
+      url = self.url, kind = self.kind_name, pos = go.get_position(), active = true,
+    }
+    sprite.play_flipbook("#sprite", hash("item_" .. self.kind_name))
+  end
 end
 
 function on_message(self, message_id, message, sender)
   if message_id == hash("taken") then
     local it = world.items[self.key]
     if it then it.active = false end
-    go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 0.12))
-    msg.post(world.manager_url, "pickup_taken", { url = self.url, kind = self.kind_name })
+    if self.kind_name == "weapon" then
+      go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 0))
+    else
+      go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 0.12))
+      msg.post(world.manager_url, "pickup_taken", { url = self.url, kind = self.kind_name })
+    end
   elseif message_id == hash("activate") then
     local it = world.items[self.key]
     if it then it.active = true end
+    self.visible = true
     go.set("#sprite", "tint", vmath.vector4(1, 1, 1, 1))
+  elseif message_id == hash("set_visible") then
+    self.visible = message.v and true or false
+    local it = world.items[self.key]
+    if it and it.active then
+      go.set("#sprite", "tint", vmath.vector4(1, 1, 1, self.visible and 1 or 0))
+    end
   end
 end
 

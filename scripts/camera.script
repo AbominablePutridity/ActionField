@@ -11,6 +11,16 @@ local HALF_W, HALF_H = VIEW_W / 2, VIEW_H / 2
 local FOLLOW_LERP = 8.0
 local LOOK_AHEAD = 0.12
 
+-- Direction arrow text for HUD markers. Rotating the label component with
+-- go.set_rotation() rotates the whole camera game object in this engine
+-- version, so the markers use one of eight ASCII arrows instead.
+local ARROW_GLYPHS = { ">", "/", "^", "\\", "<", "/", "v", "\\" }
+local function arrow_glyph(dy, dx)
+  local a = math.atan2(dy, dx)
+  local idx = (math.floor((a + math.pi / 8) / (math.pi / 4)) % 8) + 1
+  return ARROW_GLYPHS[idx]
+end
+
 local function clamp_cam(x, y)
   local minx, maxx = HALF_W, map_data.WIDTH - HALF_W
   local miny, maxy = HALF_H, map_data.HEIGHT - HALF_H
@@ -27,9 +37,12 @@ function init(self)
   self.spectate_name = nil
   label.set_text("#label_player_offscreen", "^")
   go.set("#label_player_offscreen", "scale", vmath.vector3(2.0, 2.0, 1.0))
+  label.set_text("#label_hint", "WASD move | LMB shoot | R reload | 1-0 / wheel weapon | G drop | T throw knife | Esc menu")
+  label.set_text("#label_loot_arrow", "")
   self.sorted_names = nil
   self.sorted_count = 0
   world.cam_pos = self.pos
+  go.set_rotation(vmath.quat())
 end
 
 function on_input(self, action_id, action)
@@ -57,6 +70,7 @@ function on_message(self, message_id, message, sender)
   if message_id == hash("map_changed") then
     -- jump to the player of the new map on the next frame
     self.snapped = false
+    go.set_rotation(vmath.quat())
   end
 end
 
@@ -142,8 +156,7 @@ function update(self, dt)
         local wx = self.pos.x + (ex - cx) / zoom
         local wy = self.pos.y + (ey - cy) / zoom
         go.set_position(vmath.vector3(wx, wy, 100), "#label_player_offscreen")
-        local ang = math.atan2(dy, dx) - math.pi * 0.5
-        go.set_rotation(vmath.quat_rotation_z(ang), "#label_player_offscreen")
+        label.set_text("#label_player_offscreen", arrow_glyph(dy, dx))
         go.set("#label_player_offscreen", "color", vmath.vector4(0.2, 1.0, 1.0, 0.9))
         go.set("#label_player_offscreen", "scale", vmath.vector3(2.0, 2.0, 1.0))
       end
@@ -152,9 +165,40 @@ function update(self, dt)
     end
   end
 
+  -- loot direction arrow: nearest weapon pickup outside the player's view
+  do
+    local pu2 = world.get_player()
+    local best, bd = nil, nil
+    if pu2 and pu2.pos and pu2.alive then
+      local radius = world.player_view_radius or 1680
+      for _, it in pairs(world.items) do
+        if it.active and it.kind == "weapon" then
+          local dx, dy = it.pos.x - pu2.pos.x, it.pos.y - pu2.pos.y
+          local d2 = dx * dx + dy * dy
+          local vis = d2 <= radius * radius and world.line_of_sight(pu2.pos, it.pos)
+          if not vis and (not bd or d2 < bd) then best = it; bd = d2 end
+        end
+      end
+    end
+    if best then
+      local dx, dy = best.pos.x - pu2.pos.x, best.pos.y - pu2.pos.y
+      local len = math.sqrt(dx * dx + dy * dy)
+      if len < 0.001 then len = 1 end
+      local ux, uy = dx / len, dy / len
+      go.set_position(vmath.vector3(pu2.pos.x + ux * 70, pu2.pos.y + uy * 70, 100), "#label_loot_arrow")
+      go.set("#label_loot_arrow", "color", vmath.vector4(1.0, 0.9, 0.3, 0.95))
+      label.set_text("#label_loot_arrow", arrow_glyph(dy, dx))
+    else
+      go.set("#label_loot_arrow", "color", vmath.vector4(1.0, 0.9, 0.3, 0.0))
+      label.set_text("#label_loot_arrow", "")
+    end
+  end
+
   -- spectator badge
   local player2 = world.get_player()
-  if not (player2 and player2.alive) then
+  if world.mode == "labyrinth" and not (player2 and player2.alive) then
+    label.set_text("#label_spectator", "ВЫ УБИТЫ  ·  ЗАБЕГ ОКОНЧЕН")
+  elseif not (player2 and player2.alive) then
     local name = self.spectate_name
     local badge
     if name then
@@ -200,10 +244,19 @@ function update_hud(self)
   end
   label.set_text("#label_weapon", w_text)
 
-  label.set_text("#label_status", string.format(
-    "MAP %s   |   WAVE %d   |   RED LEFT %d   |   BLUE RES %d   |   SCORE BLUE %d - %d RED   |   ROUND %d/%d",
-    map_data.title, m.wave, world.count_alive("red") + m.red_reserve, m.blue_reserve,
-    m.blue_score or 0, m.red_score or 0, m.round or 1, m.max_rounds or 5))
+  if world.mode == "labyrinth" then
+    local lab = world.lab or {}
+    local tl = math.max(0, math.floor((lab.time_left or 0) + 0.5))
+    label.set_text("#label_status", string.format(
+      "LABYRINTH   WAVE %d/%d   |   TIME %d:%02d   |   ENEMIES %d   |   SCORE %d   |   BEST %d",
+      lab.wave or m.wave or 0, lab.total_waves or 15, math.floor(tl / 60), tl % 60,
+      world.count_alive("red"), lab.score or 0, lab.best or 0))
+  else
+    label.set_text("#label_status", string.format(
+      "MAP %s   |   WAVE %d   |   RED LEFT %d   |   BLUE RES %d   |   SCORE BLUE %d - %d RED   |   ROUND %d/%d",
+      map_data.title, m.wave, world.count_alive("red") + m.red_reserve, m.blue_reserve,
+      m.blue_score or 0, m.red_score or 0, m.round or 1, m.max_rounds or 5))
+  end
 
   local bs = world.base_state
   local cap_text = string.format("BLUE BASE %d%%   |   RED BASE %d%%   |   CENTER %d%% (%s)",
@@ -286,7 +339,17 @@ function update_hud(self)
   end
 
   -- final victory screen
-  if world.final_victory then
+  if world.mode == "labyrinth" and world.labyrinth_result then
+    local res = world.labyrinth_result
+    local lines = {}
+    lines[#lines + 1] = res.win and "RUN COMPLETE - VICTORY" or "RUN OVER - DEFEAT"
+    lines[#lines + 1] = res.reason or ""
+    lines[#lines + 1] = string.format("WAVE %d / 15   SCORE %d", res.wave or 0, res.score or 0)
+    lines[#lines + 1] = string.format("BEST %d   LAST %d", res.best or 0, res.last or 0)
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "Press R or START NEW RUN (Esc menu) for a new run."
+    label.set_text("#label_victory", table.concat(lines, string.char(10)))
+  elseif world.final_victory then
     local wteam = (world.match and world.match.winner) or "blue"
     local tname = (wteam == "blue") and "BLUE" or "RED"
     local names = {}

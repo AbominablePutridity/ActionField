@@ -17,7 +17,7 @@ M.stats = {}                -- persistent totals: [name] = {team, kills, deaths}
 M.round_stats = {}            -- current round: [name] = {kills, deaths}
 M.claims = {}                 -- [team][unit_id] = {cover={x,y}, peek={x,y}, investigate={x,y}}
 M.corpses = {}                -- FIFO of corpse urls (limit MAX_CORPSES, cleared on round start)
-M.MAX_CORPSES = 40
+M.MAX_CORPSES = 35
 M.base_state = {
   blue = { progress = 0, contested = false },
   red = { progress = 0, contested = false },
@@ -28,6 +28,12 @@ M.alarms = {}
 M.mouse = { x = 640, y = 360, world = vmath.vector3(1280, 800, 0) }
 M.mouse_sensitivity = 1.0
 M.menu_open = true
+M.mode = 'labyrinth'
+M.score = 0
+M.best_score = 0
+M.last_score = 0
+M.player_view_radius = 1680
+M.lab = { state = 'menu', wave = 0, total_waves = 15, time_left = 0, score = 0, best = 0, last = 0, result = '' }
 M.debug_bots = false       -- F4 debug overlay: routes, covers, LOS, states (off by default)
 M.range_mode = false       -- F5 shooting range: 3 target bots + stats log
 M.range_stats = nil        -- { shots = n, hits = n } player accuracy in range mode
@@ -200,6 +206,12 @@ function M.claim_count(team, self_id, kind, x, y, radius)
     end
   end
   return n
+end
+
+function M.add_score(points)
+  M.score = (M.score or 0) + (points or 0)
+  if M.lab then M.lab.score = M.score end
+  return M.score
 end
 
 function M.get_player()

@@ -19,6 +19,7 @@ go.property("unit_type", hash("runner"))
 go.property("bot_index", 0)
 go.property("hp_scale", 1.0)
 go.property("dmg_scale", 1.0)
+go.property("weapon_override", hash(""))
 
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
@@ -27,6 +28,8 @@ local damage_fx = require("scripts.damage_fx")
 local weapon_data = require("scripts.weapon_data")
 local WEAPON_DISPLAY = {}
 for k, w in pairs(weapon_data.weapons) do WEAPON_DISPLAY[hash(k)] = w.name end
+local WEAPON_NAME_BY_HASH = {}
+for k, w in pairs(weapon_data.weapons) do WEAPON_NAME_BY_HASH[hash(k)] = k end
 local weapon_system = require("scripts.weapon_system")
 local economy = require("scripts.economy")
 local bot_routes = require("scripts.bot_routes")
@@ -429,6 +432,7 @@ function init(self)
   self.hp = self.max_hp
   self.alive = true
   self.time = 0
+  self.stun_until = 0
 
   self.angle = (self.team_name == "red") and math.pi or 0
   self.fov_half = math.rad(self.cfg.fov) * 0.5
@@ -531,6 +535,10 @@ function init(self)
     self.cfg.weapon = primary
   else
     self.cfg.weapon = "pistol"
+  end
+  if self.weapon_override ~= hash("") then
+    local wo = WEAPON_NAME_BY_HASH[self.weapon_override]
+    if wo then self.cfg.weapon = wo end
   end
   self.gun = weapon_data.weapons[self.cfg.weapon] or weapon_data.weapons.rifle
   self.ammo = self.gun.mag_size
@@ -675,6 +683,13 @@ function update(self, dt)
   local now = self.time
   self.block_move = false
   self.in_queue = false
+  if now < (self.stun_until or 0) then
+    -- stunned by a thrown knife: stand still and do not shoot
+    self.vel_x, self.vel_y = 0, 0
+    self.burst_shot = 0
+    go.set_rotation(vmath.quat_rotation_z(self.angle))
+    return
+  end
   if now >= (self.sr_hold_until or 0) and self.jam_phase ~= "jam" and self.sr ~= "spawn_hold" then
     self.sr = self.state or "idle"
   end
@@ -1449,6 +1464,18 @@ function update(self, dt)
 end
 
 function on_message(self, message_id, message, sender)
+  if message_id == hash("stun") then
+    if not self.alive then return end
+    self.stun_until = self.time + (message.duration or 10.0)
+    self.target = nil
+    self.last_seen = nil
+    self.cover_hold = false
+    self.peeking = false
+    reset_path(self)
+    reset_combat_path(self)
+    self.vel_x, self.vel_y = 0, 0
+    return
+  end
   if message_id == hash("take_damage") then
     if not self.alive or not world.match.running then return end
     local amount = message.amount or 0

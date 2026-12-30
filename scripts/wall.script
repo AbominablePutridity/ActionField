@@ -8,6 +8,10 @@ function init(self)
   local variant = "wall"
   if self.variant == hash("crate") then
     variant = "crate"
+  elseif self.variant == hash("barrel") then
+    variant = "barrel"
+  elseif self.variant == hash("grate") then
+    variant = "grate"
   elseif self.variant == hash("car") then
     variant = "car"
   end

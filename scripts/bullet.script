@@ -57,10 +57,14 @@ function init(self)
   self.life = 0
   self.traveled = 0
   self.is_grenade = (self.kind == hash("grenade"))
+  self.is_knife = (self.kind == hash("knife_throw"))
   self.key = go.get_id()
   if self.is_grenade then
     sprite.play_flipbook("#sprite", hash("grenade"))
     self.vel = self.speed
+  elseif self.is_knife then
+    sprite.play_flipbook("#sprite", hash("weapon_knife"))
+    go.set("#sprite", "scale", vmath.vector3(0.8, 0.8, 1))
   else
     sprite.play_flipbook("#sprite", hash("bullet"))
     go.set("#sprite", "scale", vmath.vector3(self.scale, self.scale, 1))
@@ -185,6 +189,15 @@ function update(self, dt)
 
   local unit, unit_t, unit_point = world.raycast_units(from, self.dir, max_dist, self.team_name, weapon_data.tuning.hit_pad)
   if unit and unit_t <= wall_t then
+    if self.is_knife then
+      msg.post(unit.url, "stun", { duration = 10.0, from = from, shooter = self.shooter })
+      local sunit = world.units[self.shooter]
+      if sunit and sunit.is_player then world.add_score(10) end
+      spawn_fx(unit_point, self.angle + math.random() * 3.0, hash("hit_spark"), 1.0)
+      unregister(self)
+      go.delete()
+      return
+    end
     local hit_dist = (self.traveled or 0) + unit_t
     msg.post(unit.url, "take_damage", { amount = self.damage * distance_falloff(self, hit_dist), from = from, shooter = self.shooter, weapon = WEAPON_DISPLAY[self.weapon] or "bullet",
       dir_x = self.dir.x, dir_y = self.dir.y, knock = KNOCKBACK[self.weapon] or 0 })

@@ -1,0 +1,55 @@
+-- Fog of war tile: hidden while inside the player's view (radius + line of
+-- sight), dark otherwise. Updates itself, throttled with a per-tile offset.
+local world = require("scripts.world")
+local map_data = require("scripts.map_data")
+
+local NEIGHBOURS = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } }
+
+-- A wall tile has no line of sight to its own centre, so it is shown as soon as
+-- one of the open tiles next to it is visible.
+local function wall_visible(pu, pos, radius, col, row)
+  local r2 = radius * radius
+  for _, d in ipairs(NEIGHBOURS) do
+    local c, r = col + d[1], row + d[2]
+    local wc = map_data.wall_cells[r]
+    if r >= 1 and r <= map_data.ROWS and c >= 1 and c <= map_data.COLS and not (wc and wc[c]) then
+      local q = map_data.tile_to_world(c - 1, r - 1)
+      local dx, dy = q.x - pu.pos.x, q.y - pu.pos.y
+      if dx * dx + dy * dy <= r2 and world.line_of_sight(pu.pos, q) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+function init(self)
+  self.pos = go.get_position()
+  self.t = math.random() * 0.3
+  self.a = -1
+  go.set("#sprite", "tint", vmath.vector4(0.02, 0.03, 0.06, 0.92))
+end
+
+function update(self, dt)
+  self.t = self.t - dt
+  if self.t > 0 then return end
+  self.t = 0.25 + math.random() * 0.1
+  local pu = world.get_player()
+  local radius = world.player_view_radius or 1680
+  local vis = false
+  if pu and pu.alive then
+    local dx, dy = self.pos.x - pu.pos.x, self.pos.y - pu.pos.y
+    local col, row = map_data.cell_of(self.pos.x, self.pos.y)
+    local wc = map_data.wall_cells[row]
+    if wc and wc[col] then
+      vis = wall_visible(pu, self.pos, radius, col, row)
+    elseif dx * dx + dy * dy <= radius * radius then
+      vis = world.line_of_sight(pu.pos, self.pos)
+    end
+  end
+  local a = vis and 0 or 0.92
+  if a ~= self.a then
+    self.a = a
+    go.set("#sprite", "tint", vmath.vector4(0.02, 0.03, 0.06, a))
+  end
+end

@@ -1,96 +1,13 @@
--- Match manager: builds the active map (scripts/maps.lua), spawns pickups, the
--- player, blue allies and red enemy waves. F1 / F2 / F3 load the Factory,
--- Desert and Maya maps (the running match is rebuilt). Red waves grow in size,
--- hit points and damage; red units spawn away from the camera.
--- Blue wins by wiping out the red team or capturing the red base; red wins by
--- wiping out the blue team or capturing the blue base.
+-- Single-player "Labyrinth / Waves (15 waves)" manager.
+-- A new run generates a fresh procedural maze, then 15 waves: each wave spawns
+-- N enemies on free nodes with random weapons and the cumulative loot ladder on
+-- the remaining nodes. A 6 minute timer closes a wave; clearing all enemies
+-- gives +100. Death = defeat, clearing wave 15 = victory.
 local world = require("scripts.world")
 local map_data = require("scripts.map_data")
-local economy = require("scripts.economy")
 local bot_routes = require("scripts.bot_routes")
-local weapon_system = require("scripts.weapon_system")
+local labyrinth = require("scripts.labyrinth")
 
-local RED_RESERVE_TOTAL = 20
-local BLUE_RESERVE_TOTAL = 8
-local MAX_RED_ALIVE = 9
-local MAX_ALLY_ALIVE = 3
-local SPAWN_DELAY = 0.65
-local ALLY_SPAWN_DELAY = 0.55
-local WAVE_BREAK = 2.5
-local PLAYER_RESPAWN_TIME = 3.0
-local ALLY_RESPAWN_TIME = 5.5
-local PICKUP_RESPAWN_TIME = 14.0
-local MAP_KEYS = { [hash("map_1")] = "factory", [hash("map_2")] = "desert", [hash("map_3")] = "maya" }
-
-local function is_outside_camera(p, cam)
-  return math.abs(p.x - cam.x) > 690 or math.abs(p.y - cam.y) > 400
-end
-
-local function pick_spawn(team, avoid_camera, slot)
-  local list = map_data.spawns[team]
-  local cam = world.cam_pos
-  local candidates = {}
-  for _, p in ipairs(list) do
-    if (not avoid_camera) or is_outside_camera(p, cam) then
-      candidates[#candidates + 1] = p
-      -- spread across nearby walkable cells so a wave fans out
-      for _, wc in ipairs(map_data.walkable_cells) do
-        local dx, dy = wc.x - p.x, wc.y - p.y
-        if dx * dx + dy * dy <= 96 * 96 then
-          candidates[#candidates + 1] = wc
-        end
-      end
-    end
-  end
-  if #candidates == 0 then
-    local best, bd = list[1], -1
-    for _, p in ipairs(list) do
-      local dx, dy = p.x - cam.x, p.y - cam.y
-      local d = dx * dx + dy * dy
-      if d > bd then
-        best, bd = p, d
-      end
-    end
-    candidates[1] = best
-  end
-  -- pick the spawn with the fewest allies nearby to avoid crowding
-  local best, best_score = nil, math.huge
-  for _, p in ipairs(candidates) do
-    local n = 0
-    for _, u in pairs(world.units) do
-      if u.alive and u.team == team then
-        local dx, dy = u.pos.x - p.x, u.pos.y - p.y
-        if dx * dx + dy * dy < 96 * 96 then n = n + 1 end
-      end
-    end
-    local score = n * 10 + (map_data.is_walkable_point(p.x, p.y) and 0 or 100)
-    if score < best_score then best, best_score = p, score end
-  end
-  local p = best or candidates[math.random(#candidates)]
-  slot = slot or 1
-  -- spread slots around the chosen spawn tile so a wave fans out instead of
-  -- piling onto one cell
-  local ox = ((slot - 1) % 3 - 1) * 28 + math.random(-6, 6)
-  local oy = (math.floor((slot - 1) / 3) % 3 - 1) * 28 + math.random(-6, 6)
-  local pos = vmath.vector3(p.x + ox, p.y + oy, 2)
-  -- snap to a walkable tile so bots do not spawn in a wall
-  local sp = map_data.nearest_walkable_point(pos.x, pos.y, 64)
-  if sp then
-    pos.x, pos.y = sp.x, sp.y
-    pos.z = 2
-  end
-  return pos
-end
-
-local function count_allies()
-  local n = 0
-  for _, u in pairs(world.units) do
-    if u.alive and u.team == "blue" and not u.is_player then n = n + 1 end
-  end
-  return n
-end
-
--- Creates an object and remembers it so the whole map can be rebuilt later.
 local function spawn(self, factory_id, pos, rot, props)
   local id = factory.create(factory_id, pos, rot, props)
   if id ~= nil then
@@ -99,187 +16,172 @@ local function spawn(self, factory_id, pos, rot, props)
   return id
 end
 
-local function spawn_unit(self, unit_type, team, pos, hp_scale, dmg_scale, bot_index)
+local function clear_spawned(self)
+  for i = #self.spawned, 1, -1 do
+    local id = self.spawned[i]
+    if id ~= nil then pcall(go.delete, id) end
+  end
+  self.spawned = {}
+  self.loot_urls = {}
+  self.fog = {}
+  self.ammo_id = nil
+  self.ammo_pos = nil
+end
+
+local function spawn_enemy(self, ut, pos, hp_scale, dmg_scale, idx, weapon)
   spawn(self, "#enemy_factory", vmath.vector3(pos.x, pos.y, 2), nil, {
-    team = hash(team), unit_type = hash(unit_type),
-    hp_scale = hp_scale or 1.0, dmg_scale = dmg_scale or 1.0,
-    bot_index = bot_index or 0,
+    team = hash("red"), unit_type = hash(ut),
+    hp_scale = hp_scale, dmg_scale = dmg_scale,
+    bot_index = idx, weapon_override = hash(weapon),
   })
 end
 
-local function start_next_wave(self)
-  self.wave = self.wave + 1
-  local n = self.wave
-  local budget = math.min(3 + n, self.red_reserve)
-  if budget <= 0 then return end
-  self.red_reserve = self.red_reserve - budget
-  local hp_scale = 1 + 0.07 * (n - 1)
-  local dmg_scale = 1 + 0.05 * (n - 1)
-
-  local list = {}
-  for i = 1, budget do
-    local t = "runner"
-    local m = i % 5
-    if n >= 2 and (m == 2 or m == 3) then
-      t = "shooter"
-    elseif n >= 3 and m == 0 then
-      t = "tank"
-    elseif n >= 4 and m == 4 then
-      t = "tank"
-    end
-    list[i] = t
-  end
-  if n >= 2 and budget >= 3 then
-    list[2] = "shooter"   -- every wave after the first mixes at least two classes
-  end
-  for i = 1, budget do
-    self.pending_red[#self.pending_red + 1] = {
-      unit_type = list[i], hp_scale = hp_scale, dmg_scale = dmg_scale,
-    }
-  end
-
+local function start_wave(self, n)
+  self.wave = n
+  self.wave_started = false
+  self.state = "wave"
+  self.wave_end = self.time + labyrinth.WAVE_TIME
   world.match.wave = n
-  world.match.message = "WAVE " .. n .. " INCOMING"
+  world.match.wave = n
+  world.match.running = true
+  world.match.message = string.format("WAVE %d / %d", n, labyrinth.TOTAL_WAVES)
   self.message_until = self.time + 3.0
-  self.wave_break = WAVE_BREAK
-  self.next_red_spawn = self.time + 0.2
+
+  -- clear ground weapons of the previous wave (loot and dropped weapons)
+  local old_weapons = {}
+  for _, it in pairs(world.items) do
+    if it.kind == "weapon" and it.url then old_weapons[#old_weapons + 1] = it end
+  end
+  for _, it in ipairs(old_weapons) do pcall(go.delete, it.url.path) end
+  for _, id in ipairs(self.loot_urls) do pcall(go.delete, id) end
+  self.loot_urls = {}
+
+  local start = map_data.labyrinth_start
+  local exclude = { start }
+  if self.ammo_pos then exclude[#exclude + 1] = self.ammo_pos end
+
+  -- enemies: count = wave number, random class and random weapon
+  local enodes = labyrinth.pick_free_nodes(n, exclude)
+  local hp_scale = 1 + 0.05 * (n - 1)
+  local dmg_scale = 1 + 0.04 * (n - 1)
+  for i = 1, #enodes do
+    local p = enodes[i]
+    exclude[#exclude + 1] = p
+    local r = math.random()
+    local ut = "runner"
+    if n >= 3 and r < 0.25 then ut = "tank"
+    elseif r < 0.6 then ut = "shooter" end
+    local weapon = labyrinth.ENEMY_WEAPONS[math.random(#labyrinth.ENEMY_WEAPONS)]
+    spawn_enemy(self, ut, p, hp_scale, dmg_scale, i, weapon)
+  end
+
+  -- loot: cumulative ladder on free nodes
+  local lnodes = labyrinth.pick_free_nodes(n, exclude)
+  local loot = labyrinth.loot_for_wave(n)
+  for i = 1, math.min(#loot, #lnodes) do
+    local p = lnodes[i]
+    exclude[#exclude + 1] = p
+    local id = spawn(self, "#pickup_factory", vmath.vector3(p.x, p.y, -6), nil, {
+      kind = hash("weapon"), weapon = hash(loot[i]), ammo = -1, reserve = -1,
+    })
+    if id then self.loot_urls[#self.loot_urls + 1] = id end
+  end
+
+  -- new wave: remove trophy weapons, keep the knife, teleport to the start
+  if n > 1 then
+    local pu = world.get_player()
+    if pu and pu.url then
+      msg.post(pu.url, "wave_reset", { pos = start })
+    end
+  end
 end
 
-local function end_match(self, winner, reason)
-  if self.match_over then return end
-  self.match_over = true
+local function end_run(self, win, reason)
+  self.state = "result"
   world.match.running = false
-  world.match.winner = winner
+  world.match.winner = win and "blue" or "red"
   world.match.reason = reason
   world.match.message = ""
-  if winner == "blue" then
-    self.blue_score = self.blue_score + 1
-  else
-    self.red_score = self.red_score + 1
-  end
-  world.match.blue_score = self.blue_score
-  world.match.red_score = self.red_score
-  -- decide if the match is over or another round follows
-  local over = false
-  local need = self.wins_needed or 3
-  if self.blue_score >= need or self.red_score >= need then over = true end
-  if self.round >= (self.max_rounds or 5) then over = true end
-  if over then
-    world.match.final = true
-    world.final_victory = true
-    world.buy_open = false
-    world.match.running = false
-    local wname = (self.blue_score > self.red_score) and "BLUE" or "RED"
-    world.match.message = string.format("FINAL: BLUE %d - %d RED  |  %s WINS", self.blue_score, self.red_score, wname)
-  else
-    self.next_round_at = self.time + 4.0
-    world.match.message = string.format("ROUND %d: %s WINS  |  SCORE BLUE %d - %d RED", self.round, (winner=="blue" and "BLUE" or "RED"), self.blue_score, self.red_score)
-  end
-end
-
-local function on_unit_died(self, message)
-  -- No respawns within a round (Counter-Strike style): dead units stay dead.
-  if self.match_over then return end
-  return
-end
-
-local start_match
--- (Re)builds the world for the given map key (nil = keep the current map).
-start_match = function(self, map_key)
-  if map_key and map_key ~= map_data.key then
-    map_data.load(map_key)
-  end
-  -- connectivity check and patrol route validation (logs warnings/errors)
-  map_data.check_connectivity()
-  bot_routes.validate(map_data.key)
-  -- remove every object of the previous match / map
-  for i = #self.spawned, 1, -1 do
-    local id = self.spawned[i]
-    if id ~= nil then
-      pcall(go.delete, id)
-    end
-  end
-  self.spawned = {}
-  world.clear_dynamic()
-  world.match = {
-    running = true, winner = nil, reason = "", time = 0,
-    wave = 0, red_reserve = 0, blue_reserve = 0, message = "",
-    round = self.round,
-    max_rounds = self.max_rounds,
-    blue_score = self.blue_score, red_score = self.red_score, final = false,
+  world.last_score = world.score
+  if (world.score or 0) > (world.best_score or 0) then world.best_score = world.score end
+  labyrinth.save_run()
+  self.result = {
+    win = win, reason = reason, wave = self.wave, score = world.score or 0,
+    best = world.best_score or 0, last = world.last_score or 0,
   }
+  world.labyrinth_result = self.result
+  world.lab.state = "result"
+  world.lab.result = reason
+end
 
+local close_wave
+close_wave = function(self, by_kill)
+  if self.state ~= "wave" then return end
+  self.state = "closing"
+  world.match.running = false
+  -- timeout: remove remaining enemies
+  local doomed = {}
+  for _, u in pairs(world.units) do
+    if u.team == "red" and u.alive then doomed[#doomed + 1] = u.url end
+  end
+  for _, url in ipairs(doomed) do pcall(go.delete, url) end
+  if by_kill then world.add_score(100) end
+  if self.wave >= labyrinth.TOTAL_WAVES then
+    end_run(self, true, by_kill and "ALL 15 WAVES CLEARED" or "TIMER: RUN COMPLETE")
+  else
+    start_wave(self, self.wave + 1)
+  end
+end
+
+local function start_new_run(self)
+  clear_spawned(self)
+  world.clear_dynamic()
+  world.player_inventory = nil
+  world.score = 0
+  world.match = {
+    running = false, winner = nil, reason = "", time = 0,
+    wave = 0, red_reserve = 0, blue_reserve = 0, message = "",
+    round = 1, max_rounds = 1, blue_score = 0, red_score = 0, final = false,
+  }
+  world.labyrinth_result = nil
+  map_data.generate_labyrinth(os.time())
+  bot_routes.set_labyrinth_routes(map_data.labyrinth_nodes)
   self.time = 0
-  self.red_reserve = 0
-  self.blue_reserve = 0
-  self.wave = 1
-  self.wave_break = 1.5
-  self.pending_red = {}
-  self.pending_blue = {}
-    -- red team: spawn ALL enemy bots at round start (no respawn during the round)
-    local nred = self.red_reserve_total or 21
-    if nred < 1 then nred = 1 end
-    for i = 1, nred do
-      local t = "runner"
-      if i % 3 == 0 then t = "shooter" end
-      if i % 5 == 0 then t = "tank" end
-      spawn_unit(self, t, "red", pick_spawn("red", true, i), 1.0, 1.0, i)
-    end
-    -- blue team: spawn ALL allies at round start (no respawn during the round)
-    local ally_types = { "shooter", "runner", "tank", "shooter", "runner" }
-    local nallies = self.blue_ally_target or 20
-    if nallies < 0 then nallies = 0 end
-    for i = 1, nallies do
-      local t = ally_types[((i - 1) % #ally_types) + 1]
-      spawn_unit(self, t, "blue", pick_spawn("blue", false, i), 1.0, 1.0, i)
-    end
-  self.respawns = {}
-  self.next_red_spawn = 0
-  self.next_blue_spawn = 0
-  self.player_url = nil
-  self.player_respawn_at = nil
-  self.match_over = false
-  self.message_until = 0
+  self.wave = 0
+  self.result = nil
+  self.fog_at = 0
 
-  -- floor, crosshair, both bases
+  local start = map_data.labyrinth_start
+  -- floor, crosshair, single blue base at the player start, walls
   spawn(self, "#floor_factory", vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, -50), vmath.quat_rotation_z(math.rad(90)))
   spawn(self, "#crosshair_factory", vmath.vector3(map_data.WIDTH / 2, map_data.HEIGHT / 2, 50))
-  spawn(self, "#base_factory", vmath.vector3(map_data.bases.blue.x, map_data.bases.blue.y, -40), nil, { team = hash("blue") })
-  spawn(self, "#base_factory", vmath.vector3(map_data.bases.red.x, map_data.bases.red.y, -40), nil, { team = hash("red") })
-  -- no central capture point: teams fight over each other's bases only
-  self.central_cp = nil
-  world.central_cp = nil
-
-  -- the maps keep 1-2 central covers; the middle lane stays open by design
-
-  -- walls, crates and car wrecks of the map grid
+  spawn(self, "#base_factory", vmath.vector3(start.x, start.y, -40), nil, { team = hash("blue") })
   for _, w in ipairs(map_data.walls) do
     spawn(self, "#wall_factory", vmath.vector3(w.pos.x, w.pos.y, 4), nil, { variant = hash(w.variant) })
   end
-
-  -- pickups from the map grid
-  for _, it in ipairs(map_data.items) do
-    spawn(self, "#pickup_factory", vmath.vector3(it.pos.x, it.pos.y, -6), nil, { kind = hash(it.kind) })
+  -- decorative props (do not block movement)
+  for _, d in ipairs(map_data.labyrinth_decor or {}) do
+    spawn(self, "#wall_factory", d.pos, nil, { variant = hash(d.variant) })
   end
+  -- player at the start node
+  spawn(self, "#player_factory", vmath.vector3(start.x, start.y, 2))
+  -- fog of war
+  labyrinth.create_fog(self)
 
-  -- player at the blue base
-  local p = map_data.bases.blue
-  spawn(self, "#player_factory", vmath.vector3(p.x, p.y, 2))
+  -- exactly one ammo box on the map (teleports on pickup)
+  local an = labyrinth.pick_free_nodes(1, { start })
+  self.ammo_pos = an[1] or start
+  self.ammo_id = spawn(self, "#pickup_factory", vmath.vector3(self.ammo_pos.x, self.ammo_pos.y, -6), nil, { kind = hash("ammo") })
 
-  -- buy phase: give time to buy weapons
-  world.buy_open = true
-  world.buy_until = 0
-  world.match.running = false
+  world.buy_open = false
   world.final_victory = false
-  -- starting blue allies (do not consume reserves)
-  world.match.message = "MAP: " .. map_data.title
-  self.message_until = 3.0
+  world.menu_open = false
   msg.post("/camera", "map_changed")
+  start_wave(self, 1)
 end
 
 local function toggle_bot_debug()
   world.debug_bots = not world.debug_bots
-  print("[debug] bot debug overlay " .. (world.debug_bots and "ON" or "OFF"))
 end
 
 function init(self)
@@ -287,164 +189,61 @@ function init(self)
   world.manager_url = msg.url()
   msg.post(".", "acquire_input_focus")
   self.spawned = {}
+  self.time = 0
+  self.wave = 0
+  self.state = "menu"
+  self.loot_urls = {}
+  self.fog = {}
   self.debug_labels = {}
   self.debug_used = 0
-  self.debug_at = 0
-  self.blue_score = 0
-  self.red_score = 0
-  self.round = 1
-  self.wins_needed = 3
-  self.max_rounds = 5
-  self.next_round_at = nil
-  self.red_reserve_total = 21
-  self.blue_ally_target = 20
-  start_match(self, map_data.key)
-  world.match.running = false
+  world.mode = "labyrinth"
+  world.score = 0
+  labyrinth.load_save()
+  world.lab.state = "menu"
+  world.lab.best = world.best_score
+  world.lab.last = world.last_score
+  world.buy_open = false
+  world.match = {
+    running = false, winner = nil, reason = "", time = 0,
+    wave = 0, red_reserve = 0, blue_reserve = 0, message = "",
+    round = 1, max_rounds = 1, blue_score = 0, red_score = 0, final = false,
+  }
 end
 
 function on_input(self, action_id, action)
-  if world.final_victory and action.pressed and action_id == hash("reload") then
-    self.blue_score = 0
-    self.red_score = 0
-    self.round = 1
-    world.final_victory = false
-    world.match.final = false
-    world.match.winner = nil
-    world.player_inventory = nil
-    start_match(self, map_data.key)
-    world.match.running = false
-    return
-  end
   if action.pressed and action_id then
     if action_id == hash("debug_bots") then
       toggle_bot_debug()
       return
     end
-    local key = MAP_KEYS[action_id]
-    if key then
-      start_match(self, key)
+    if action_id == hash("reload") and self.state == "result" then
+      start_new_run(self)
+      return
     end
   end
 end
 
--- Debug overlay (F4): draws routes, selected covers, line of sight and the
--- bot state. Uses a pool of world labels owned by the manager.
-local function set_debug_label(self, idx, x, y, text, r, g, b, a)
-  local id = self.debug_labels[idx]
-  if not id then
-    id = factory.create("#debug_label_factory", vmath.vector3(x, y, 20), nil, nil)
-    if not id then return end
-    self.debug_labels[idx] = id
+local function teleport_ammo(self)
+  local pu = world.get_player()
+  local exclude = {}
+  if pu and pu.pos then exclude[#exclude + 1] = pu.pos end
+  for _, it in pairs(world.items) do
+    if it.kind == "weapon" and it.active then exclude[#exclude + 1] = it.pos end
   end
-  go.set_position(vmath.vector3(x, y, 20), id)
-  label.set_text(id, text)
-  local lurl = msg.url(nil, id, "label")
-  go.set(lurl, "color", vmath.vector4(r, g, b, a or 1))
-end
-
-local function draw_debug(self, now)
-  if not world.debug_bots then
-    for i = 1, self.debug_used do
-      local id = self.debug_labels[i]
-      if id then label.set_text(id, "") end
-    end
-    self.debug_used = 0
-    return
+  local n = labyrinth.pick_free_nodes(1, exclude)
+  if not n[1] then return end
+  local np = n[1]
+  self.ammo_pos = np
+  if self.ammo_id then
+    go.set_position(vmath.vector3(np.x, np.y, -6), self.ammo_id)
   end
-  if now < self.debug_at then return end
-  self.debug_at = now + 0.15
-  local count = 0
-  local function mark(x, y, text, r, g, b, a)
-    count = count + 1
-    set_debug_label(self, count, x, y, text, r, g, b, a or 1)
-  end
-  local cam = world.cam_pos
-  local counts = { hide = 0, peek = 0, investigate = 0, strafe = 0, combat = 0, patrol = 0, lookout = 0, defend = 0, shooting = 0 }
-  for _, u in pairs(world.units) do
-    if u.alive and not u.is_player then
-      if u.state and counts[u.state] then counts[u.state] = counts[u.state] + 1 end
-      if u.shooting then counts.shooting = counts.shooting + 1 end
-      local px, py = u.pos.x, u.pos.y
-      local near = math.abs(px - cam.x) <= 800 and math.abs(py - cam.y) <= 540
-      if near and u.state then
-        -- state above the bot
-        local sr, sg, sb = 1, 1, 1
-        if u.state == "combat" or u.state == "strafe" then sr, sg, sb = 1, 0.4, 0.35
-        elseif u.state == "hide" or u.state == "peek" then sr, sg, sb = 1, 0.85, 0.2
-        elseif u.state == "patrol" then sr, sg, sb = 0.45, 1, 0.5
-        elseif u.state == "lookout" then sr, sg, sb = 0.4, 0.85, 1 end
-        mark(px, py + 58, string.upper(u.state), sr, sg, sb, 0.95)
-        -- balance debug: dodge cooldown, first shot delay, dodges, current spread cone
-        mark(px, py + 42, string.format("cd %.1f rdy %.2f dod %d sp %.1f",
-          u.dodge_cd or 0, u.first_shot_delay or 0, u.dodges or 0, u.scatter or 0),
-          0.85, 0.9, 1.0, 0.9)
-        -- target / cover-cycle debug: hold, lost timer, shared claims, firing
-        local cmark = u.cover and world.claim_count(u.team, u.id, "cover", u.cover.x, u.cover.y, 70) or 0
-        local pmark = u.peek_point and world.claim_count(u.team, u.id, "peek", u.peek_point.x, u.peek_point.y, 60) or 0
-        local imark = u.investigate and world.claim_count(u.team, u.id, "investigate", u.investigate.x, u.investigate.y, 80) or 0
-        mark(px, py + 26, string.format("tg %s lost %.1f hold %s cov %d pk %d inv %d sr %s %s",
-          u.has_target and "Y" or "-", u.lost_for or 0, u.cover_hold and "Y" or "n",
-          cmark, pmark, imark, u.stop_reason or "-", u.shooting and "FIRE" or ""),
-          0.8, 1, 0.8, 0.85)
-        -- route markers and route lines
-        if u.route then
-          for j = (u.route_idx or 1), #u.route do
-            local wp = u.route[j]
-            mark(wp.x, wp.y, "+", 0.25, 0.9, 1.0, 0.9)
-            if j > (u.route_idx or 1) then
-              local prev = u.route[j - 1]
-              local dx, dy = wp.x - prev.x, wp.y - prev.y
-              local len = math.sqrt(dx * dx + dy * dy)
-              local steps = math.min(8, math.floor(len / 90))
-              for s = 1, steps do
-                local t = s / (steps + 1)
-                mark(prev.x + dx * t, prev.y + dy * t, ".", 0.25, 0.9, 1.0, 0.65)
-              end
-            end
-          end
-        end
-        -- actual BFS path points
-        if u.path then
-          for j = 1, #u.path, 2 do
-            local wp = u.path[j]
-            mark(wp.x, wp.y, "o", 1.0, 0.95, 0.35, 0.8)
-          end
-        end
-        -- selected cover
-        if u.cover then
-          local r, g, b = 0.35, 1.0, 0.45
-          if u.cover_type == "half" then r, g, b = 1.0, 0.9, 0.3
-          elseif u.cover_type == "corner" then r, g, b = 1.0, 0.55, 0.2 end
-          mark(u.cover.x, u.cover.y, "C", r, g, b, 1.0)
-        end
-        -- line of sight to the current target
-        if u.target and u.target.pos then
-          local dx, dy = u.target.pos.x - px, u.target.pos.y - py
-          local len = math.sqrt(dx * dx + dy * dy)
-          local steps = math.min(16, math.floor(len / 70))
-          for s = 1, steps do
-            local t = s / (steps + 1)
-            mark(px + dx * t, py + dy * t, "L", 1.0, 0.25, 0.25, 0.7)
-          end
-        end
-      end
+  for key, it in pairs(world.items) do
+    if it.kind == "ammo" then
+      it.pos = vmath.vector3(np.x, np.y, 0)
+      it.active = true
+      msg.post(it.url, "activate")
     end
   end
-  mark(cam.x - 380, cam.y + 310, string.format(
-    "hide %d  peek %d  investig %d  strafe %d  combat %d  patrol %d  defend %d  shooting %d",
-    counts.hide, counts.peek, counts.investigate, counts.strafe, counts.combat, counts.patrol, counts.defend, counts.shooting),
-    1, 1, 0.6, 0.95)
-  if not self.debug_counts_at then self.debug_counts_at = now + 5.0 end
-  if now >= self.debug_counts_at then
-    self.debug_counts_at = now + 5.0
-    print(string.format("[debug] bots: hide %d, peek %d, investigate %d, strafe %d, combat %d, patrol %d, defend %d, shooting %d",
-      counts.hide, counts.peek, counts.investigate, counts.strafe, counts.combat, counts.patrol, counts.defend, counts.shooting))
-  end
-  for i = count + 1, self.debug_used do
-    local id = self.debug_labels[i]
-    if id then label.set_text(id, "") end
-  end
-  self.debug_used = count
 end
 
 function update(self, dt)
@@ -452,138 +251,79 @@ function update(self, dt)
   local now = self.time + dt
   self.time = now
   world.match.time = now
-  if world.buy_open then
-    if world.buy_until == 0 and not world.menu_open then
-      world.buy_until = self.time + 15.0
-    end
-    if world.buy_until > 0 and self.time >= world.buy_until then
-      world.buy_open = false
-      world.match.running = not world.menu_open
-    end
-  end
-
   if world.match.message ~= "" and self.message_until > 0 and now >= self.message_until then
     world.match.message = ""
   end
 
-  -- start the next round after a short break
-  if self.next_round_at and now >= self.next_round_at then
-    self.next_round_at = nil
-    self.round = self.round + 1
-    -- keep the same map across rounds
-    start_match(self, map_data.key)
-    return
-  end
-
-  -- reactivate picked-up items
-  for i = #self.respawns, 1, -1 do
-    local r = self.respawns[i]
-    if now >= r.at then
-      msg.post(r.url, "activate")
-      table.remove(self.respawns, i)
+  if self.state == "wave" then
+    world.match.running = true
+    local pu = world.get_player()
+    if pu and not pu.alive then
+      end_run(self, false, "PLAYER DIED")
+      return
+    end
+    local red_alive = world.count_alive("red")
+    if red_alive > 0 then self.wave_started = true end
+    if self.wave_started and red_alive == 0 then
+      close_wave(self, true)
+    elseif now >= self.wave_end then
+      close_wave(self, false)
     end
   end
 
-  -- blue ally spawn queue (initial spawn only, no respawn)
-  if now >= self.next_blue_spawn and #self.pending_blue > 0 then
-    for i = 1, #self.pending_blue do
-      local q = self.pending_blue[i]
-      if now >= q.at then
-        table.remove(self.pending_blue, i)
-        spawn_unit(self, q.unit_type, "blue", pick_spawn("blue", false), 1.0, 1.0)
-        self.next_blue_spawn = now + ALLY_SPAWN_DELAY
-        break
-      end
+  -- drop weapon pickups that were taken (hidden/inactive)
+  if not self.cleanup_at or now >= self.cleanup_at then
+    self.cleanup_at = now + 0.5
+    local gone = {}
+    for key, it in pairs(world.items) do
+      if it.kind == "weapon" and not it.active then gone[#gone + 1] = key end
+    end
+    for _, key in ipairs(gone) do
+      local it = world.items[key]
+      if it and it.url then pcall(go.delete, it.url.path) end
+      world.items[key] = nil
     end
   end
 
-  -- red wave spawn queue (outside the camera, limited concurrent count)
-  local red_alive = world.count_alive("red")
-  if now >= self.next_red_spawn and #self.pending_red > 0 and red_alive < MAX_RED_ALIVE then
-    local q = table.remove(self.pending_red, 1)
-    spawn_unit(self, q.unit_type, "red", pick_spawn("red", true), q.hp_scale, q.dmg_scale)
-    self.next_red_spawn = now + SPAWN_DELAY
-  end
+  labyrinth.update_visibility(self, now)
 
-  if world.match.running and not self.match_over then
-    red_alive = world.count_alive("red")
-    local blue_alive = world.count_alive("blue")
-    -- round ends when one team is wiped out (all spawned + dead)
-    if #self.pending_red == 0 and red_alive == 0 then
-      end_match(self, "blue", "RED TEAM ELIMINATED")
-    elseif #self.pending_blue == 0 and blue_alive == 0 then
-      end_match(self, "red", "BLUE TEAM ELIMINATED")
-    end
-  end
-
-  world.match.wave = self.wave
-  world.match.red_reserve = self.red_reserve + #self.pending_red
-  world.match.blue_reserve = self.blue_reserve + #self.pending_blue
-  draw_debug(self, now)
+  world.lab.state = self.state
+  world.lab.wave = self.wave
+  world.lab.total_waves = labyrinth.TOTAL_WAVES
+  world.lab.time_left = math.max(0, (self.wave_end or now) - now)
+  world.lab.score = world.score or 0
+  world.lab.best = world.best_score or 0
+  world.lab.last = world.last_score or 0
 end
 
 function on_message(self, message_id, message, sender)
-  if message_id == hash("player_spawned") then
-    self.player_url = message.url
+  if message_id == hash("menu_start") then
+    start_new_run(self)
   elseif message_id == hash("unit_died") then
-    on_unit_died(self, message)
-    -- kill feed entry (who killed whom with what)
-    local victim = message.name or message.kind or "?"
-    local killer = message.killer_name
-    if not killer or killer == "" then killer = "Unknown" end
-    local weapon = message.weapon_name or ""
-    local text
-    if killer == "Unknown" then
-      text = string.format("Unknown  ->  %s", victim)
-    elseif weapon ~= "" then
-      text = string.format("%s  [%s]  %s", killer, weapon, victim)
-    else
-      text = string.format("%s  ->  %s", killer, victim)
+    if message.killer_name == "Player" then
+      world.add_score(50)
     end
+    local victim = message.name or message.kind or "?"
+    local killer = message.killer_name or "Unknown"
+    local text = string.format("%s  ->  %s", tostring(killer), tostring(victim))
     world.kill_feed[#world.kill_feed + 1] = { text = text, time = self.time }
     if #world.kill_feed > 20 then table.remove(world.kill_feed, 1) end
-    -- stats: kills / deaths (totals + this round)
-    local vname = message.name
-    if vname and world.round_stats[vname] then
-      world.round_stats[vname].deaths = world.round_stats[vname].deaths + 1
-    end
-    if vname and world.stats[vname] then
-      world.stats[vname].deaths = world.stats[vname].deaths + 1
-    end
-    if killer ~= "Unknown" then
-      if world.round_stats[killer] then
-        world.round_stats[killer].kills = world.round_stats[killer].kills + 1
-      end
-      if world.stats[killer] then
-        world.stats[killer].kills = world.stats[killer].kills + 1
-      end
-    end
-  elseif message_id == hash("base_captured") then
-    if not self.match_over then
-      local why = (message.team == "blue") and "RED BASE CAPTURED" or "BLUE BASE CAPTURED"
-      end_match(self, message.team, why)
-    end
   elseif message_id == hash("pickup_taken") then
-    self.respawns[#self.respawns + 1] = { at = self.time + PICKUP_RESPAWN_TIME, url = message.url }
+    if message.kind == "ammo" then
+      teleport_ammo(self)
+    end
+  elseif message_id == hash("drop_weapon") then
+    if message.weapon and message.pos then
+      spawn(self, "#pickup_factory", vmath.vector3(message.pos.x, message.pos.y, -6), nil, {
+        kind = hash("weapon"), weapon = hash(message.weapon),
+        ammo = message.ammo or 0, reserve = message.reserve or 0, give_score = 0,
+      })
+    end
+  elseif message_id == hash("weapon_taken") then
+    if message.url then pcall(go.delete, message.url.path) end
   elseif message_id == hash("spawn_blood") then
     if message.pos then
       spawn(self, "#blood_factory", vmath.vector3(message.pos.x, message.pos.y, -5), vmath.quat_rotation_z(0))
     end
-  elseif message_id == hash("menu_start") then
-    world.player_inventory = nil
-    self.red_reserve_total = message.bots or self.red_reserve_total or 21
-    if self.red_reserve_total < 1 then self.red_reserve_total = 1 end
-    -- blue team has one less bot because the player is the 20th member
-    self.blue_ally_target = (self.red_reserve_total or 21) - 1
-    if self.blue_ally_target < 0 then self.blue_ally_target = 0 end
-    self.wins_needed = message.rounds or self.wins_needed or 3
-    if message.sensitivity then world.mouse_sensitivity = message.sensitivity end
-    self.max_rounds = self.wins_needed * 2 - 1
-    -- fresh match: reset score and round counter
-    self.blue_score = 0
-    self.red_score = 0
-    self.round = 1
-    start_match(self, message.map or map_data.key)
-    world.match.running = false
   end
 end

@@ -345,4 +345,197 @@ function M.walkable_neighbors(x, y)
   return out
 end
 
+-- ------------------------------------------------------------------ labyrinth
+-- Procedural maze for the "Labyrinth / Waves" mode. Cells sit on even 1-based
+-- columns/rows; the recursive backtracker carves a spanning tree, then a few
+-- extra walls are opened to create loops. Every cell is connected by
+-- construction and check_connectivity() is run afterwards.
+function M.generate_labyrinth(seed)
+  math.randomseed(seed or os.time())
+  local cols, rows = M.COLS, M.ROWS
+  local grid = {}
+  for r = 1, rows do
+    grid[r] = {}
+    for c = 1, cols do grid[r][c] = "#" end
+  end
+  -- 2x2-tile rooms on a 3-tile pitch, connected by 2-tile-wide openings:
+  -- every corridor is 128 px wide (the old 1-tile maze felt too narrow).
+  local cell_cols, cell_rows = {}, {}
+  for c = 2, cols - 1, 3 do cell_cols[#cell_cols + 1] = c end
+  for r = 2, rows - 1, 3 do cell_rows[#cell_rows + 1] = r end
+  local nc, nr = #cell_cols, #cell_rows
+  local visited = {}
+  local function key(i, j) return (j - 1) * nc + i end
+  local function carve_cell(i, j)
+    local cc, cr = cell_cols[i], cell_rows[j]
+    grid[cr][cc] = "."
+    grid[cr][cc + 1] = "."
+    grid[cr + 1][cc] = "."
+    grid[cr + 1][cc + 1] = "."
+  end
+  local function open_link(i, j, ni, nj)
+    local cc, cr = cell_cols[i], cell_rows[j]
+    if ni > i then
+      grid[cr][cc + 2] = "."
+      grid[cr + 1][cc + 2] = "."
+    elseif ni < i then
+      grid[cr][cc - 1] = "."
+      grid[cr + 1][cc - 1] = "."
+    elseif nj > j then
+      grid[cr + 2][cc] = "."
+      grid[cr + 2][cc + 1] = "."
+    else
+      grid[cr - 1][cc] = "."
+      grid[cr - 1][cc + 1] = "."
+    end
+  end
+  local stack = {}
+  visited[key(1, 1)] = true
+  carve_cell(1, 1)
+  stack[#stack + 1] = { 1, 1 }
+  local dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+  while #stack > 0 do
+    local top = stack[#stack]
+    local ci, cj = top[1], top[2]
+    local options = {}
+    for _, d in ipairs(dirs) do
+      local ni, nj = ci + d[1], cj + d[2]
+      if ni >= 1 and ni <= nc and nj >= 1 and nj <= nr and not visited[key(ni, nj)] then
+        options[#options + 1] = { ni, nj }
+      end
+    end
+    if #options == 0 then
+      stack[#stack] = nil
+    else
+      local o = options[math.random(#options)]
+      local ni, nj = o[1], o[2]
+      open_link(ci, cj, ni, nj)
+      carve_cell(ni, nj)
+      visited[key(ni, nj)] = true
+      stack[#stack + 1] = { ni, nj }
+    end
+  end
+  -- open a few extra connections so the maze has loops (easier bot navigation)
+  for j = 1, nr do
+    for i = 1, nc - 1 do
+      if math.random() < 0.16 then open_link(i, j, i + 1, j) end
+    end
+  end
+  for j = 1, nr - 1 do
+    for i = 1, nc do
+      if math.random() < 0.16 then open_link(i, j, i, j + 1) end
+    end
+  end
+  -- player starts in a lower-middle room
+  local si = math.floor(nc / 2) + 1
+  local sj = math.max(1, math.floor(nr * 0.75))
+  local sc, sr = cell_cols[si], cell_rows[sj]
+  grid[sr][sc] = "S"
+
+  local lines = {}
+  for r = 1, rows do lines[r] = table.concat(grid[r]) end
+  M.key = "labyrinth"
+  M.title = "LABYRINTH"
+  M.theme = "factory"
+  M.floor_sprite = "arena_floor_factory"
+  M.grid = lines
+  M.spawns = { blue = {}, red = {} }
+  M.bases = {}
+  M.items = {}
+  M.walls = {}
+  M.covers = {}
+  M.wall_cells = {}
+  M.floor_cells = {}
+  M.walkable_cells = {}
+  M.walkable = {}
+  M.labyrinth_decor = {}
+  for row = 1, rows do
+    M.walkable[row] = {}
+    local line = lines[row]
+    for col = 1, cols do
+      local ch = string.sub(line, col, col)
+      local pos = M.tile_to_world(col - 1, row - 1)
+      M.walkable[row][col] = false
+      if ch == "S" then
+        M.spawns.blue[#M.spawns.blue + 1] = pos
+        M.walkable[row][col] = true
+      elseif ch == "#" then
+        M.walls[#M.walls + 1] = { pos = pos, variant = "wall", cover_type = "full" }
+        M.wall_cells[row] = M.wall_cells[row] or {}
+        M.wall_cells[row][col] = true
+      else
+        M.floor_cells[#M.floor_cells + 1] = pos
+        M.walkable[row][col] = true
+      end
+      if M.walkable[row][col] then
+        M.walkable_cells[#M.walkable_cells + 1] = pos
+      end
+    end
+  end
+  for _, w in ipairs(M.walls) do M.covers[#M.covers + 1] = w end
+  local sp = M.tile_to_world(sc - 0.5, sr - 0.5)
+  local start = vmath.vector3(sp.x, sp.y, 0)
+  M.bases.blue = start
+  M.bases.red = start
+
+  -- decorative props (non-blocking): crates / barrels in room corners, floor
+  -- grates in rooms and corridors give the maze some visual detail
+  local function add_decor(tc, tr, variant)
+    local p = M.tile_to_world(tc - 1, tr - 1)
+    M.labyrinth_decor[#M.labyrinth_decor + 1] = {
+      pos = vmath.vector3(p.x, p.y, -30), variant = variant,
+    }
+  end
+  local function random_prop()
+    local r = math.random()
+    if r < 0.30 then return "crate" end
+    if r < 0.75 then return "barrel" end
+    return "grate"
+  end
+  for j = 1, nr do
+    for i = 1, nc do
+      if not (i == si and j == sj) and math.random() < 0.55 then
+        local c0, r0 = cell_cols[i], cell_rows[j]
+        add_decor(c0 + math.random(0, 1), r0 + math.random(0, 1), random_prop())
+      end
+    end
+  end
+  for row = 2, rows - 1 do
+    for col = 2, cols - 1 do
+      if lines[row]:sub(col, col) == "." and math.random() < 0.07 then
+        local nb = 0
+        if lines[row - 1]:sub(col, col) == "#" then nb = nb + 1 end
+        if lines[row + 1]:sub(col, col) == "#" then nb = nb + 1 end
+        if lines[row]:sub(col - 1, col - 1) == "#" then nb = nb + 1 end
+        if lines[row]:sub(col + 1, col + 1) == "#" then nb = nb + 1 end
+        if nb >= 2 then add_decor(col, row, "grate") end
+      end
+    end
+  end
+
+  -- nodes and endpoints (dead-end rooms)
+  M.labyrinth_nodes = {}
+  M.labyrinth_endpoints = {}
+  M.labyrinth_start = start
+  for j = 1, nr do
+    for i = 1, nc do
+      local c0, r0 = cell_cols[i], cell_rows[j]
+      local p = M.tile_to_world(c0 - 0.5, r0 - 0.5)
+      local p0 = vmath.vector3(p.x, p.y, 0)
+      M.labyrinth_nodes[#M.labyrinth_nodes + 1] = p0
+      local open = 0
+      if i > 1 and grid[r0][c0 - 1] == "." then open = open + 1 end
+      if i < nc and grid[r0][c0 + 2] == "." then open = open + 1 end
+      if j > 1 and grid[r0 - 1][c0] == "." then open = open + 1 end
+      if j < nr and grid[r0 + 2][c0] == "." then open = open + 1 end
+      if open <= 1 then M.labyrinth_endpoints[#M.labyrinth_endpoints + 1] = p0 end
+    end
+  end
+  if #M.labyrinth_endpoints < 2 then
+    for _, p in ipairs(M.labyrinth_nodes) do M.labyrinth_endpoints[#M.labyrinth_endpoints + 1] = p end
+  end
+  M.check_connectivity()
+  return true
+end
+
 return M

@@ -3,6 +3,11 @@ components {
   component: "/scripts/wave_manager.script"
 }
 embedded_components {
+  id: "fog_factory"
+  type: "factory"
+  data: "prototype: \"/main/fog.go\"\nload_dynamically: false\n"
+}
+embedded_components {
   id: "floor_factory"
   type: "factory"
   data: "prototype: \"/main/floor.go\"\nload_dynamically: false\n"

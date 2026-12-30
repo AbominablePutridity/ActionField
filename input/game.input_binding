@@ -110,3 +110,11 @@ key_trigger {
   input: KEY_E
   action: "spectate_next"
 }
+key_trigger {
+  input: KEY_G
+  action: "drop_weapon"
+}
+key_trigger {
+  input: KEY_T
+  action: "throw_knife"
+}
